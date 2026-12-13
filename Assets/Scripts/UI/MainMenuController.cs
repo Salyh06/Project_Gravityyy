@@ -25,7 +25,7 @@ public class MainMenuController : MonoBehaviour
 
     [Header("Button Appearance")]
     public float buttonHoverSmoothSpeed = 12f;
-    [Range(4f, 14f)] public float cornerCutSize = 6f;
+    [SerializeField] private Sprite forestMotif;
 
     [Header("Letter Physics")]
     [Tooltip("Harflerin yukarı doğru ivmesi (menü pikseli / saniye kare).")]
@@ -39,10 +39,6 @@ public class MainMenuController : MonoBehaviour
     private const float ReferenceHeight = 720f;
     private static readonly string[] ButtonLabels =
         { "OYUNA BAŞLA", "NASIL OYNANIR", "OYUNDAN ÇIK", "GERİ DÖN" };
-    private static readonly Color Ink = new Color(0.006f, 0.015f, 0.021f, 1f);
-    private static readonly Color Paper = new Color(0.83f, 0.83f, 0.74f, 1f);
-    private static readonly Color Moss = new Color(0.23f, 0.27f, 0.16f, 1f);
-    private static readonly Color Clay = new Color(0.34f, 0.19f, 0.13f, 1f);
 
     private sealed class Letter
     {
@@ -78,12 +74,12 @@ public class MainMenuController : MonoBehaviour
     private bool hasFocus = true;
     private int pressedButton = -1;
     private int capturedControl;
-    private Texture2D whiteTex;
-    private Texture2D vignetteTex;
+    private Texture2D menuShade;
     private GUIStyle letterStyle;
     private GUIStyle titleStyle;
     private GUIStyle subtitleStyle;
     private GUIStyle controlsStyle;
+    private GUIStyle controlsKeyStyle;
     private Font styledFont;
 
     private float MenuScale => Mathf.Max(0.01f,
@@ -97,29 +93,24 @@ public class MainMenuController : MonoBehaviour
         Time.timeScale = 1f;
         mainCam = Camera.main;
         if (mainCam != null) initialCamPos = mainCam.transform.position;
-        whiteTex = new Texture2D(1, 1) { filterMode = FilterMode.Point };
-        whiteTex.SetPixel(0, 0, Color.white);
-        whiteTex.Apply();
-        GenerateMenuVignetteTexture();
-        buttons[0].rect = new Rect(460f, 346f, 360f, 58f);
-        buttons[1].rect = new Rect(460f, 440f, 360f, 58f);
-        buttons[2].rect = new Rect(460f, 534f, 360f, 58f);
-        buttons[3].rect = new Rect(510f, 572f, 260f, 52f);
+        GenerateMenuShade();
+        buttons[0].rect = new Rect(92f, 330f, 322f, 50f);
+        buttons[1].rect = new Rect(92f, 392f, 322f, 50f);
+        buttons[2].rect = new Rect(92f, 454f, 322f, 50f);
+        buttons[3].rect = new Rect(112f, 567f, 260f, 44f);
     }
 
-    private void GenerateMenuVignetteTexture()
+    private void GenerateMenuShade()
     {
-        const int size = 128;
-        vignetteTex = new Texture2D(size, size, TextureFormat.RGBA32, false)
-            { wrapMode = TextureWrapMode.Clamp };
-        for (int y = 0; y < size; y++)
-        for (int x = 0; x < size; x++)
+        const int width = 128;
+        menuShade = new Texture2D(width, 1, TextureFormat.RGBA32, false)
+            { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+        for (int x = 0; x < width; x++)
         {
-            float distance = Vector2.Distance(new Vector2(x, y), Vector2.one * (size * 0.5f)) / (size * 0.5f);
-            float alpha = Mathf.SmoothStep(0.04f, 0.72f, Mathf.InverseLerp(0.15f, 1.12f, distance));
-            vignetteTex.SetPixel(x, y, new Color(0.02f, 0.035f, 0.055f, alpha));
+            float amount = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.11f, 0.67f, x / (width - 1f)));
+            menuShade.SetPixel(x, 0, ForestUi.Fade(ForestUi.Shadow, amount * 0.92f));
         }
-        vignetteTex.Apply();
+        menuShade.Apply(false, true);
     }
 
     private void Update()
@@ -362,11 +353,11 @@ public class MainMenuController : MonoBehaviour
     {
         if (letterStyle != null && styledFont == customPixelFont) return;
         styledFont = customPixelFont;
-        letterStyle = MakeStyle(22, TextAnchor.MiddleCenter, Paper);
-        titleStyle = MakeStyle(46, TextAnchor.MiddleCenter, Paper);
-        subtitleStyle = MakeStyle(19, TextAnchor.MiddleCenter, new Color(0.64f, 0.66f, 0.59f));
-        controlsStyle = MakeStyle(19, TextAnchor.MiddleLeft, Paper);
-        controlsStyle.wordWrap = true;
+        letterStyle = MakeStyle(23, TextAnchor.MiddleCenter, ForestUi.Paper);
+        titleStyle = MakeStyle(68, TextAnchor.MiddleLeft, ForestUi.Paper);
+        subtitleStyle = MakeStyle(22, TextAnchor.MiddleLeft, ForestUi.SoftPaper);
+        controlsStyle = MakeStyle(16, TextAnchor.MiddleLeft, ForestUi.Paper);
+        controlsKeyStyle = MakeStyle(15, TextAnchor.MiddleLeft, ForestUi.Moss);
         for (int i = 0; i < buttons.Length; i++) BuildLetters(buttons[i], ButtonLabels[i]);
     }
 
@@ -384,7 +375,7 @@ public class MainMenuController : MonoBehaviour
 
     private void BuildLetters(LetterButton button, string text)
     {
-        float width = letterStyle.CalcSize(new GUIContent(text)).x;
+        float left = 34f - button.rect.width * 0.5f;
         var letters = new System.Collections.Generic.List<Letter>();
         for (int i = 0; i < text.Length; i++)
         {
@@ -392,7 +383,7 @@ public class MainMenuController : MonoBehaviour
             string glyph = text[i].ToString();
             float glyphWidth = letterStyle.CalcSize(new GUIContent(glyph)).x;
             float end = letterStyle.CalcSize(new GUIContent(text.Substring(0, i + 1))).x;
-            Vector2 home = new Vector2(end - glyphWidth * 0.5f - width * 0.5f, 0f);
+            Vector2 home = new Vector2(left + end - glyphWidth * 0.5f, 0f);
             letters.Add(new Letter
             {
                 text = glyph, home = home, position = home,
@@ -411,7 +402,7 @@ public class MainMenuController : MonoBehaviour
         Matrix4x4 oldMatrix = GUI.matrix;
         Color oldColor = GUI.color;
         GUI.color = Color.white;
-        GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), vignetteTex, ScaleMode.StretchToFill, true);
+        if (menuShade != null) GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), menuShade, ScaleMode.StretchToFill, true);
         Vector2 offset = MenuOffset;
         GUI.matrix = oldMatrix * Matrix4x4.TRS(new Vector3(offset.x, offset.y, 0f), Quaternion.identity,
             new Vector3(MenuScale, MenuScale, 1f));
@@ -420,9 +411,9 @@ public class MainMenuController : MonoBehaviour
         if (showHowToPlayModal) DrawHowToPlayWindow();
         else
         {
-            if (DrawForestButton(0, Moss)) StartGameButton();
-            if (DrawForestButton(1, new Color(0.16f, 0.24f, 0.27f))) ToggleHowToPlayButton();
-            if (DrawForestButton(2, Clay)) QuitGameButton();
+            if (DrawForestButton(0, true)) StartGameButton();
+            if (DrawForestButton(1)) ToggleHowToPlayButton();
+            if (DrawForestButton(2)) QuitGameButton();
         }
 
         GUI.matrix = oldMatrix;
@@ -431,16 +422,13 @@ public class MainMenuController : MonoBehaviour
 
     private void DrawHeader()
     {
-        float bob = Mathf.Sin(Time.unscaledTime * 1.25f) * 2f;
-        Rect header = new Rect(320f, 90f + bob, 640f, 136f);
-        DrawPanel(header, new Color(Ink.r, Ink.g, Ink.b, 0.94f), new Color(0.07f, 0.115f, 0.13f), 8f);
-        DrawText(new Rect(header.x + 14f, header.y + 14f, header.width - 28f, 60f), gameTitle, titleStyle);
-        DrawSolidRect(new Rect(554f, header.y + 85f, 172f, 1f), new Color(0.37f, 0.4f, 0.33f));
-        DrawSolidRect(new Rect(637f, header.y + 83f, 5f, 5f), Moss);
-        DrawText(new Rect(header.x, header.y + 96f, header.width, 27f), gameSubtitle, subtitleStyle);
+        ForestUi.DrawSprite(forestMotif, new Rect(91f, 113f, 40f, 40f), 1f);
+        DrawText(new Rect(88f, 163f, 510f, 91f), gameTitle, titleStyle);
+        DrawText(new Rect(93f, 251f, 420f, 30f), gameSubtitle, subtitleStyle);
+        ForestUi.Fill(new Rect(93f, 307f, 76f, 1f), ForestUi.Fade(ForestUi.Rule, 0.75f));
     }
 
-    private bool DrawForestButton(int index, Color accent)
+    private bool DrawForestButton(int index, bool primary = false)
     {
         LetterButton button = buttons[index];
         // Hit areas stay fixed even when the face lifts and letters leave their slots.
@@ -473,13 +461,9 @@ public class MainMenuController : MonoBehaviour
 
         float hover = Mathf.SmoothStep(0f, 1f, button.hover);
         Rect face = button.rect;
-        face.y += pressedButton == index ? 1f : -hover * 2f;
-        Color border = Color.Lerp(new Color(0.055f, 0.095f, 0.11f), Color.Lerp(accent, Ink, 0.25f), hover);
-        Color fill = Color.Lerp(Ink, new Color(0.016f, 0.031f, 0.038f), hover);
-        DrawPanel(face, fill, border, cornerCutSize);
-        DrawSolidRect(new Rect(face.x + 12f, face.y + 15f, 3f, face.height - 30f), Color.Lerp(border, accent, 0.4f + hover * 0.4f));
-        DrawSolidRect(new Rect(face.xMax - 17f, face.center.y - 2f, 4f, 4f), Color.Lerp(border, accent, hover * 0.7f));
-        letterStyle.normal.textColor = Color.Lerp(Paper, new Color(0.94f, 0.91f, 0.8f), hover * 0.65f);
+        if (pressedButton == index) face.y += 1f;
+        ForestUi.DrawMenuRow(face, hover, 1f, primary);
+        letterStyle.normal.textColor = Color.Lerp(ForestUi.Paper, ForestUi.Copper, hover * 0.45f);
         foreach (Letter letter in button.letters)
         {
             Vector2 center = face.center + letter.position;
@@ -497,44 +481,23 @@ public class MainMenuController : MonoBehaviour
 
     private void DrawHowToPlayWindow()
     {
-        Rect modal = new Rect(290f, 282f, 700f, 360f);
-        DrawPanel(modal, new Color(Ink.r, Ink.g, Ink.b, 0.98f), new Color(0.08f, 0.12f, 0.105f), 8f);
-        DrawText(new Rect(330f, 304f, 620f, 28f), "NASIL OYNANIR", subtitleStyle);
-        string controls =
-            "SOL TIK   /   360° yerçekimi küresi fırlat\n\n" +
-            "W A S D   /   Yüzeyde yürü ve havada süzül\n\n" +
-            "SPACE   /   Yerçekiminin tersine zıpla\n\n" +
-            "R / SAĞ TIK   /   Yerçekimini yüzeye hizala\n\n" +
-            "SHIFT (HAVADA)   /   Odak ve keskin manevra";
-        DrawText(new Rect(338f, 348f, 604f, 210f), controls, controlsStyle);
-        if (DrawForestButton(3, Moss)) ToggleHowToPlayButton();
+        Rect sheet = new Rect(92f, 302f, 570f, 328f);
+        ForestUi.DrawSheet(sheet, 1f);
+        DrawText(new Rect(112f, 316f, 490f, 33f), "NASIL OYNANIR", subtitleStyle);
+
+        DrawControl(354f, "SOL TIK", "Yerçekimi küresi fırlat");
+        DrawControl(395f, "W A S D", "Yürü ve havada yön ver");
+        DrawControl(436f, "SPACE", "Yerçekiminin tersine zıpla");
+        DrawControl(477f, "R / SAĞ TIK", "Yerçekimini yüzeye hizala");
+        DrawControl(518f, "SHIFT", "Odak barıyla zamanı yavaşlat");
+        if (DrawForestButton(3)) ToggleHowToPlayButton();
     }
 
-    private void DrawPanel(Rect rect, Color fill, Color border, float cut)
+    private void DrawControl(float y, string key, string action)
     {
-        DrawChamferedRect(new Rect(rect.x + 2f, rect.y + 5f, rect.width, rect.height), new Color(0.01f, 0.025f, 0.03f, 0.7f), cut);
-        DrawChamferedRect(rect, border, cut);
-        DrawChamferedRect(new Rect(rect.x + 2f, rect.y + 2f, rect.width - 4f, rect.height - 4f), fill, Mathf.Max(2f, cut - 2f));
-        DrawSolidRect(new Rect(rect.x + cut + 2f, rect.y + 3f, rect.width - cut * 2f - 4f, 1f), new Color(0.4f, 0.48f, 0.46f, 0.16f));
-        DrawSolidRect(new Rect(rect.x + cut, rect.yMax - 4f, rect.width - cut * 2f, 2f), new Color(0f, 0.015f, 0.025f, 0.5f));
-    }
-
-    private void DrawChamferedRect(Rect rect, Color color, float cut)
-    {
-        float c = Mathf.Floor(Mathf.Clamp(cut, 2f, Mathf.Min(rect.width, rect.height) * 0.4f));
-        float half = Mathf.Floor(c * 0.5f);
-        DrawSolidRect(new Rect(rect.x, rect.y + c, rect.width, rect.height - c * 2f), color);
-        DrawSolidRect(new Rect(rect.x + half, rect.y + half, rect.width - half * 2f, c - half), color);
-        DrawSolidRect(new Rect(rect.x + half, rect.yMax - c, rect.width - half * 2f, c - half), color);
-        DrawSolidRect(new Rect(rect.x + c, rect.y, rect.width - c * 2f, half), color);
-        DrawSolidRect(new Rect(rect.x + c, rect.yMax - half, rect.width - c * 2f, half), color);
-    }
-
-    private void DrawSolidRect(Rect rect, Color color)
-    {
-        GUI.color = color;
-        GUI.DrawTexture(rect, whiteTex);
-        GUI.color = Color.white;
+        DrawText(new Rect(113f, y, 134f, 30f), key, controlsKeyStyle);
+        DrawText(new Rect(265f, y, 365f, 30f), action, controlsStyle);
+        ForestUi.Fill(new Rect(113f, y + 29f, 422f, 1f), ForestUi.Fade(ForestUi.Rule, 0.3f));
     }
 
     private static void DrawText(Rect rect, string text, GUIStyle style)
@@ -571,7 +534,6 @@ public class MainMenuController : MonoBehaviour
 
     private void OnDestroy()
     {
-        if (whiteTex != null) Destroy(whiteTex);
-        if (vignetteTex != null) Destroy(vignetteTex);
+        if (menuShade != null) Destroy(menuShade);
     }
 }

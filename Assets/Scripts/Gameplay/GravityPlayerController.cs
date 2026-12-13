@@ -125,13 +125,13 @@ public class GravityPlayerController : MonoBehaviour
     public LayerMask hazardLayer;
 
     [Header("8. Franklin Odak / Hava Manevra Modu (Shift + Zoom + Bar)")]
-    [Tooltip("Shift tuşuyla çalışan Franklin tarzı Hava Manevra & Odak özelliği aktif olsun mu?")]
+    [Tooltip("Yerde ve havada Shift ile zaman yavaşlatmayı etkinleştirir.")]
     public bool enableFocusAbility = true;
 
-    [Tooltip("Barın maksimum kapasitesi (Örn: 100 birim). Yere değdiğin an otomatik olarak tamamen dolar!")]
+    [Tooltip("Maksimum odak enerjisi. Yerde Shift bırakıldığında bar dolar.")]
     public float maxFocusEnergy = 100f;
 
-    [Tooltip("Shift'e basılı tutarken bar saniyede kaç birim tükensin?")]
+    [Tooltip("Shift basılı tutulduğunda saniyede tüketilen odak miktarı.")]
     public float focusDrainRatePerSecond = 45f;
 
     [Tooltip("Shift'e basıldığında oyun zamanı ne kadar yavaşlasın? (Örn: 0.35 = %65 yavaşlatma).")]
@@ -253,7 +253,6 @@ public class GravityPlayerController : MonoBehaviour
     private bool isFocusActive = false;
     private float defaultFixedDeltaTime = 0.02f;
     private float baseCameraOrthoSize = -1f;
-    private Texture2D uiWhiteTex;
     private Texture2D vignetteTex;
     private Texture2D compassArrowTex;
     private Texture2D compassRingTex;
@@ -423,11 +422,6 @@ public class GravityPlayerController : MonoBehaviour
 
     private void GenerateHUDTextures()
     {
-        uiWhiteTex = new Texture2D(1, 1);
-        uiWhiteTex.filterMode = FilterMode.Point;
-        uiWhiteTex.SetPixel(0, 0, Color.white);
-        uiWhiteTex.Apply();
-
         int ringSize = 32;
         compassRingTex = new Texture2D(ringSize, ringSize, TextureFormat.RGBA32, false);
         compassRingTex.filterMode = FilterMode.Point;
@@ -439,11 +433,11 @@ public class GravityPlayerController : MonoBehaviour
                 float d = Vector2.Distance(new Vector2(x, y), rCenter);
                 if (d >= 12.2f && d <= 14.8f)
                 {
-                    compassRingTex.SetPixel(x, y, new Color(0.28f, 0.95f, 0.82f, 0.9f));
+                    compassRingTex.SetPixel(x, y, ForestUi.Rule);
                 }
                 else if (d < 12.2f)
                 {
-                    compassRingTex.SetPixel(x, y, new Color(0.04f, 0.07f, 0.14f, 0.85f));
+                    compassRingTex.SetPixel(x, y, ForestUi.Ink);
                 }
                 else
                 {
@@ -465,11 +459,11 @@ public class GravityPlayerController : MonoBehaviour
                 int dy = Mathf.Abs(y - 12);
                 if (x >= 4 && x <= 13 && dy <= 2)
                 {
-                    compassArrowTex.SetPixel(x, y, new Color(0.25f, 1f, 0.82f, 1f));
+                    compassArrowTex.SetPixel(x, y, ForestUi.Moss);
                 }
                 if (x >= 12 && x <= 20 && dy <= (20 - x))
                 {
-                    compassArrowTex.SetPixel(x, y, new Color(1f, 0.9f, 0.3f, 1f));
+                    compassArrowTex.SetPixel(x, y, ForestUi.Paper);
                 }
             }
         }
@@ -536,7 +530,7 @@ public class GravityPlayerController : MonoBehaviour
 
         while (elapsed < duration && ghostSr != null)
         {
-            elapsed += Time.unscaledDeltaTime;
+            elapsed += LevelFlowController.GameplayUnscaledDeltaTime;
             float t = Mathf.Clamp01(elapsed / duration);
 
             Color c = startColor;
@@ -599,6 +593,8 @@ public class GravityPlayerController : MonoBehaviour
 
     private void Update()
     {
+        if (LevelFlowController.IsGameplayPaused) return;
+
         runElapsedTime += Time.deltaTime;
         if (alignFlashTimer > 0f) alignFlashTimer -= Time.unscaledDeltaTime;
 
@@ -681,67 +677,37 @@ public class GravityPlayerController : MonoBehaviour
 
     private void HandleFocusAbilityAndCameraZoom(bool shiftHeld)
     {
-        if (isGrounded)
+        bool wantsFocus = enableFocusAbility && shiftHeld;
+        if (wantsFocus)
+        {
+            currentFocusEnergy = Mathf.Max(0f, currentFocusEnergy - focusDrainRatePerSecond * Time.unscaledDeltaTime);
+        }
+        else if (isGrounded)
         {
             currentFocusEnergy = maxFocusEnergy;
         }
 
-        bool wantsAndCanFocus = enableFocusAbility && shiftHeld && !isGrounded && currentFocusEnergy > 0.01f;
-
-        if (wantsAndCanFocus)
-        {
-            SetFocusAbilityState(true);
-
-            currentFocusEnergy -= focusDrainRatePerSecond * Time.unscaledDeltaTime;
-            if (currentFocusEnergy <= 0f)
-            {
-                currentFocusEnergy = 0f;
-                SetFocusAbilityState(false);
-            }
-        }
-        else
-        {
-            if (isFocusActive)
-            {
-                SetFocusAbilityState(false);
-            }
-        }
-
+        SetFocusAbilityState(wantsFocus && currentFocusEnergy > 0f);
         UpdateCameraZoomEffect();
     }
 
     public void SetFocusAbilityState(bool active)
     {
+        if (isFocusActive == active) return;
+
+        isFocusActive = active;
+        float targetScale = active ? Mathf.Clamp(focusTimeScale, 0.05f, 1f) : 1f;
+        Time.timeScale = targetScale;
+        Time.fixedDeltaTime = defaultFixedDeltaTime * targetScale;
+
+        if (AudioManager.Instance == null) return;
         if (active)
         {
-            // Yavaşlama moduna ilk kez giriyorsa ses efektini çal
-            if (!isFocusActive)
-            {
-                if (AudioManager.Instance != null)
-                {
-                    AudioManager.Instance.PlaySlowMoEnter();
-                }
-            }
-
-            isFocusActive = true;
-            float targetScale = Mathf.Clamp(focusTimeScale, 0.05f, 1f);
-            Time.timeScale = targetScale;
-            Time.fixedDeltaTime = defaultFixedDeltaTime * targetScale;
+            AudioManager.Instance.PlaySlowMoEnter();
         }
         else
         {
-            // Normal zamana dönüyorsa çıkış ses efektini çal
-            if (isFocusActive)
-            {
-                if (AudioManager.Instance != null)
-                {
-                    AudioManager.Instance.PlaySlowMoExit();
-                }
-
-                isFocusActive = false;
-                Time.timeScale = 1f;
-                Time.fixedDeltaTime = defaultFixedDeltaTime;
-            }
+            AudioManager.Instance.PlaySlowMoExit();
         }
     }
 
@@ -918,14 +884,13 @@ public class GravityPlayerController : MonoBehaviour
         if (isGrounded)
         {
             // Havadan zemine ilk iniş anında düşme sesini çal (Yeni doğmadıysa)
-            if (!wasGrounded && (Time.unscaledTime - lastRespawnTime > 0.15f) && AudioManager.Instance != null)
+            if (!wasGrounded && (LevelFlowController.GameplayUnscaledTime - lastRespawnTime > 0.15f) && AudioManager.Instance != null)
             {
                 AudioManager.Instance.PlayDrop();
             }
 
             lastGroundedTime = Time.time;
             currentAirThrowsUsed = 0;
-            currentFocusEnergy = maxFocusEnergy;
         }
         wasGrounded = isGrounded;
     }
@@ -1049,7 +1014,7 @@ public class GravityPlayerController : MonoBehaviour
     {
         if (lastRespawnFrame == Time.frameCount) return;
         lastRespawnFrame = Time.frameCount;
-        lastRespawnTime = Time.unscaledTime;
+        lastRespawnTime = LevelFlowController.GameplayUnscaledTime;
 
         tutorialJumpInProgress = false;
         tutorialJumpLeftGround = false;
@@ -1409,203 +1374,111 @@ public class GravityPlayerController : MonoBehaviour
 
     private void OnGUI()
     {
+        if (Event.current.type != EventType.Repaint) return;
+
+        Color previousColor = GUI.color;
         if (currentVignetteAlpha > 0.01f && vignetteTex != null)
         {
             GUI.color = new Color(1f, 1f, 1f, currentVignetteAlpha);
             GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), vignetteTex, ScaleMode.StretchToFill, true);
         }
 
-        if (!showFocusBarUI) return;
-
-        if (uiWhiteTex == null || compassRingTex == null)
+        if (showFocusBarUI)
         {
-            GenerateHUDTextures();
+            GUI.color = Color.white;
+            Matrix4x4 previousMatrix = GUI.matrix;
+            float scale = Mathf.Clamp(Screen.height / 800f, 0.7f, 1.8f);
+            float width = Screen.width / scale;
+            float height = Screen.height / scale;
+            GUI.matrix = previousMatrix * Matrix4x4.Scale(new Vector3(scale, scale, 1f));
+
+            if (enableFocusAbility) DrawFocusMeter(width);
+            if (showGravityCompassHUD) DrawGravityCompassAndSpeedHUD();
+            if (showSpeedrunStatsHUD) DrawSpeedrunStatsHUD(width);
+            if (showControlHintsHUD) DrawMiniControlHints(height);
+            GUI.matrix = previousMatrix;
         }
 
-        if (hudPixelFont != null)
-        {
-            GUI.skin.font = hudPixelFont;
-        }
-
-        if (enableFocusAbility)
-        {
-            DrawOrnateFocusBarHUD();
-        }
-
-        if (showGravityCompassHUD)
-        {
-            DrawGravityCompassAndSpeedHUD();
-        }
-
-        if (showSpeedrunStatsHUD)
-        {
-            DrawSpeedrunStatsHUD();
-        }
-
-        if (showControlHintsHUD)
-        {
-            DrawMiniControlBadgesHUD();
-        }
+        GUI.color = previousColor;
     }
 
-    private void DrawOrnateFocusBarHUD()
+    private void DrawFocusMeter(float screenWidth)
     {
-        float panelW = 310f;
-        float panelH = 44f;
-        float panelX = (Screen.width - panelW) * 0.5f;
-        float panelY = 18f;
+        float width = Mathf.Min(218f, screenWidth * 0.41f);
+        float x = showGravityCompassHUD && screenWidth >= 650f ? (screenWidth - width) * 0.5f : 18f;
+        float y = showGravityCompassHUD && screenWidth < 650f ? 80f : 18f;
+        Rect rect = new Rect(x, y, width, 36f);
+        ForestUi.DrawSheet(rect, 0.76f);
 
-        Color borderCol = isFocusActive
-            ? new Color(1f, 0.88f, 0.25f, 1f)
-            : new Color(0.28f, 0.95f, 0.82f, 0.95f);
-
-        DrawHUDChamferedPanel(new Rect(panelX, panelY, panelW, panelH), new Color(0.05f, 0.08f, 0.15f, 0.9f), borderCol, 6f);
-
-        string title = isFocusActive ? "» ODAK MANEVRA AKTİF «" : "ODAK MANEVRA [SHIFT]";
-        Color titleCol = isFocusActive ? new Color(1f, 0.9f, 0.3f, 1f) : new Color(0.75f, 0.95f, 0.9f, 0.9f);
-        DrawHUDShadowedText(new Rect(panelX, panelY + 3f, panelW, 18f), title, 12, titleCol, TextAnchor.MiddleCenter);
-
-        float barX = panelX + 14f;
-        float barY = panelY + 23f;
-        float barW = panelW - 28f;
-        float barH = 12f;
-
-        DrawHUDSolidRect(new Rect(barX, barY, barW, barH), new Color(0.12f, 0.16f, 0.24f, 0.95f));
-
-        Color fillCol = isFocusActive
-            ? new Color(1f, 0.85f, 0.18f, 1f)
-            : Color.Lerp(new Color(1f, 0.35f, 0.3f, 1f), new Color(0.22f, 0.95f, 0.72f, 1f), smoothDisplayedFocusRatio);
-
-        float filledWidth = barW * Mathf.Clamp01(smoothDisplayedFocusRatio);
-        if (filledWidth > 1f)
-        {
-            DrawHUDSolidRect(new Rect(barX, barY, filledWidth, barH), fillCol);
-            DrawHUDSolidRect(new Rect(barX, barY, filledWidth, 3f), new Color(1f, 1f, 1f, 0.35f));
-        }
-
-        for (int i = 1; i < 10; i++)
-        {
-            float tickX = barX + (barW * (i / 10f));
-            DrawHUDSolidRect(new Rect(tickX, barY, 2f, barH), new Color(0.05f, 0.08f, 0.15f, 0.85f));
-        }
+        Color meter = isFocusActive ? ForestUi.Copper : ForestUi.Moss;
+        DrawHudText(new Rect(rect.x + 10f, rect.y + 4f, rect.width - 20f, 17f), "ODAK  [SHIFT]", 12, meter);
+        Rect track = new Rect(rect.x + 10f, rect.y + 24f, rect.width - 20f, 5f);
+        ForestUi.Fill(track, ForestUi.Fade(ForestUi.Rule, 0.42f));
+        ForestUi.Fill(new Rect(track.x, track.y, track.width * Mathf.Clamp01(smoothDisplayedFocusRatio), track.height), meter);
     }
 
     private void DrawGravityCompassAndSpeedHUD()
     {
-        float boxX = 20f;
-        float boxY = 18f;
-        float boxW = 215f;
-        float boxH = 58f;
+        Rect rect = new Rect(18f, 18f, 185f, 53f);
+        ForestUi.DrawSheet(rect, 0.76f);
+        if (compassRingTex == null || compassArrowTex == null) GenerateHUDTextures();
 
-        Color borderCol = alignFlashTimer > 0f
-            ? new Color(1f, 0.9f, 0.3f, 1f)
-            : new Color(0.28f, 0.95f, 0.82f, 0.9f);
+        Rect compass = new Rect(rect.x + 8f, rect.y + 9f, 34f, 34f);
+        GUI.DrawTexture(compass, compassRingTex);
+        Matrix4x4 previousMatrix = GUI.matrix;
+        Vector2 pivot = compass.center;
+        GUI.matrix = previousMatrix * Matrix4x4.TRS(new Vector3(pivot.x, pivot.y, 0f),
+            Quaternion.Euler(0f, 0f, smoothCompassAngle), Vector3.one) *
+            Matrix4x4.Translate(new Vector3(-pivot.x, -pivot.y, 0f));
+        GUI.DrawTexture(new Rect(pivot.x - 12f, pivot.y - 12f, 24f, 24f), compassArrowTex);
+        GUI.matrix = previousMatrix;
 
-        DrawHUDChamferedPanel(new Rect(boxX, boxY, boxW, boxH), new Color(0.05f, 0.08f, 0.15f, 0.9f), borderCol, 6f);
-
-        Rect compassRect = new Rect(boxX + 10f, boxY + 9f, 40f, 40f);
-        GUI.color = Color.white;
-        GUI.DrawTexture(compassRect, compassRingTex);
-
-        Matrix4x4 oldMatrix = GUI.matrix;
-        Vector2 pivot = compassRect.center;
-        GUIUtility.RotateAroundPivot(smoothCompassAngle, pivot);
-        Rect arrowRect = new Rect(pivot.x - 14f, pivot.y - 14f, 28f, 28f);
-        GUI.DrawTexture(arrowRect, compassArrowTex);
-        GUI.matrix = oldMatrix;
-
-        float speedVal = rb != null ? rb.linearVelocity.magnitude : 0f;
-        string gravLabel = alignFlashTimer > 0f ? "HİZALANDI!" : (isGrounded ? "ZEMİNDE" : "SERBEST DÜŞÜŞ");
-        Color stateCol = alignFlashTimer > 0f
-            ? new Color(1f, 0.9f, 0.3f, 1f)
-            : (isGrounded ? new Color(0.35f, 1f, 0.75f, 1f) : new Color(0.45f, 0.88f, 1f, 1f));
-
-        DrawHUDShadowedText(new Rect(boxX + 58f, boxY + 8f, boxW - 64f, 20f), $"ÇEKİM: {gravLabel}", 12, stateCol, TextAnchor.MiddleLeft);
-
-        Color speedCol = speedVal > 28f ? new Color(1f, 0.85f, 0.3f, 1f) : new Color(0.9f, 0.96f, 1f, 0.95f);
-        DrawHUDShadowedText(new Rect(boxX + 58f, boxY + 28f, boxW - 64f, 22f), $"HIZ: {speedVal:F1} m/s", 14, speedCol, TextAnchor.MiddleLeft);
+        string state = alignFlashTimer > 0f ? "HİZALANDI" : isGrounded ? "ZEMİNDE" : "SERBEST DÜŞÜŞ";
+        Color label = alignFlashTimer > 0f ? ForestUi.Copper : ForestUi.Moss;
+        DrawHudText(new Rect(rect.x + 50f, rect.y + 5f, 125f, 19f), state, 11, label);
+        float speed = rb != null ? rb.linearVelocity.magnitude : 0f;
+        DrawHudText(new Rect(rect.x + 50f, rect.y + 27f, 125f, 19f), $"{speed:F1} m/s", 14, ForestUi.Paper);
     }
 
-    private void DrawSpeedrunStatsHUD()
+    private void DrawSpeedrunStatsHUD(float screenWidth)
     {
-        float boxW = 185f;
-        float boxH = 54f;
-        float boxX = Screen.width - boxW - 20f;
-        float boxY = 18f;
-
-        DrawHUDChamferedPanel(new Rect(boxX, boxY, boxW, boxH), new Color(0.05f, 0.08f, 0.15f, 0.9f), new Color(0.28f, 0.95f, 0.82f, 0.9f), 6f);
+        Rect rect = new Rect(screenWidth - 160f, 18f, 142f, 48f);
+        ForestUi.DrawSheet(rect, 0.76f);
 
         int minutes = Mathf.FloorToInt(runElapsedTime / 60f);
         float seconds = runElapsedTime % 60f;
-        string timeStr = minutes > 0 ? $"{minutes:00}:{seconds:00.0}" : $"{seconds:00.0} sn";
-
-        DrawHUDShadowedText(new Rect(boxX + 14f, boxY + 7f, boxW - 28f, 20f), $"SÜRE:  {timeStr}", 13, new Color(0.35f, 1f, 0.85f, 1f), TextAnchor.MiddleLeft);
-        DrawHUDShadowedText(new Rect(boxX + 14f, boxY + 27f, boxW - 28f, 20f), $"ÖLÜM:  {deathCount}", 13, new Color(1f, 0.55f, 0.55f, 0.95f), TextAnchor.MiddleLeft);
+        string time = minutes > 0 ? $"{minutes:00}:{seconds:00.0}" : $"{seconds:00.0} sn";
+        DrawHudText(new Rect(rect.x + 10f, rect.y + 5f, 122f, 18f), $"SÜRE  {time}", 13, ForestUi.Paper);
+        DrawHudText(new Rect(rect.x + 10f, rect.y + 25f, 122f, 17f), $"ÖLÜM  {deathCount}", 12, ForestUi.SoftPaper);
     }
 
-    private void DrawMiniControlBadgesHUD()
+    private void DrawMiniControlHints(float screenHeight)
     {
-        float badgeY = Screen.height - 42f;
-
-        DrawSingleKeyBadge(new Rect(20f, badgeY, 138f, 26f), "[SOL TIK] Küre", new Color(0.28f, 0.95f, 0.82f, 0.85f));
-
-        Color alignBadgeCol = alignFlashTimer > 0f ? new Color(1f, 0.9f, 0.25f, 1f) : new Color(0.45f, 0.85f, 1f, 0.85f);
-        DrawSingleKeyBadge(new Rect(168f, badgeY, 165f, 26f), "[R / SAĞ TIK] Hizala", alignBadgeCol);
+        float y = screenHeight - 39f;
+        DrawControlHint(new Rect(18f, y, 119f, 22f), "[SOL TIK] Küre", ForestUi.SoftPaper);
+        DrawControlHint(new Rect(146f, y, 154f, 22f), "[R / SAĞ TIK] Hizala",
+            alignFlashTimer > 0f ? ForestUi.Copper : ForestUi.SoftPaper);
     }
 
-    private void DrawSingleKeyBadge(Rect rect, string text, Color borderCol)
+    private void DrawControlHint(Rect rect, string label, Color color)
     {
-        DrawHUDChamferedPanel(rect, new Color(0.05f, 0.08f, 0.15f, 0.82f), borderCol, 4f);
-        DrawHUDShadowedText(rect, text, 11, borderCol, TextAnchor.MiddleCenter);
+        ForestUi.Fill(rect, ForestUi.Fade(ForestUi.Ink, 0.73f));
+        DrawHudText(new Rect(rect.x + 7f, rect.y, rect.width - 14f, rect.height), label, 11, color);
     }
 
-    private void DrawHUDChamferedPanel(Rect r, Color bgCol, Color borderCol, float cut)
+    private void DrawHudText(Rect rect, string text, int size, Color color)
     {
-        float c = Mathf.Floor(cut);
-
-        DrawHUDChamferedRect(new Rect(r.x + 3f, r.y + 4f, r.width, r.height), new Color(0f, 0f, 0f, 0.5f), c);
-        DrawHUDChamferedRect(r, borderCol, c);
-
-        float b = 2f;
-        Rect inner = new Rect(r.x + b, r.y + b, r.width - b * 2f, r.height - b * 2f);
-        DrawHUDChamferedRect(inner, bgCol, Mathf.Max(2f, c - b));
-
-        GUI.color = Color.white;
-    }
-
-    private void DrawHUDChamferedRect(Rect r, Color col, float cut)
-    {
-        float c1 = Mathf.Floor(cut);
-        float c2 = Mathf.Floor(cut * 0.5f);
-
-        GUI.color = col;
-        GUI.DrawTexture(new Rect(r.x, r.y + c1, r.width, r.height - c1 * 2f), uiWhiteTex);
-        GUI.DrawTexture(new Rect(r.x + c2, r.y + c2, r.width - c2 * 2f, c1 - c2), uiWhiteTex);
-        GUI.DrawTexture(new Rect(r.x + c2, r.yMax - c1, r.width - c2 * 2f, c1 - c2), uiWhiteTex);
-        GUI.DrawTexture(new Rect(r.x + c1, r.y, r.width - c1 * 2f, c2), uiWhiteTex);
-        GUI.DrawTexture(new Rect(r.x + c1, r.yMax - c2, r.width - c1 * 2f, c2), uiWhiteTex);
-    }
-
-    private void DrawHUDSolidRect(Rect r, Color col)
-    {
-        GUI.color = col;
-        GUI.DrawTexture(r, uiWhiteTex);
-        GUI.color = Color.white;
-    }
-
-    private void DrawHUDShadowedText(Rect rect, string text, int fontSize, Color color, TextAnchor align)
-    {
-        GUIStyle style = new GUIStyle(GUI.skin.label)
+        var style = new GUIStyle(GUI.skin.label)
         {
-            alignment = align,
-            fontSize = fontSize,
-            fontStyle = FontStyle.Bold
+            font = hudPixelFont != null ? hudPixelFont : GUI.skin.font,
+            alignment = TextAnchor.MiddleLeft,
+            fontSize = size,
+            fontStyle = FontStyle.Bold,
+            padding = new RectOffset(),
+            richText = false
         };
-
-        style.normal.textColor = new Color(0f, 0f, 0.0f, 0.85f);
-        GUI.color = Color.white;
-        GUI.Label(new Rect(rect.x + 1.5f, rect.y + 1.5f, rect.width, rect.height), text, style);
-
+        style.normal.textColor = ForestUi.Fade(ForestUi.Shadow, 0.88f);
+        GUI.Label(new Rect(rect.x + 1f, rect.y + 1f, rect.width, rect.height), text, style);
         style.normal.textColor = color;
         GUI.Label(rect, text, style);
     }

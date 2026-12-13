@@ -4,13 +4,15 @@ using UnityEngine.SceneManagement;
 using UnityEngine.InputSystem;
 #endif
 
-/// <summary>Controls the level intro, finish trigger, victory screen, and scene transitions.</summary>
+/// <summary>Controls the level intro, pause menu, finish trigger, and scene transitions.</summary>
+[DefaultExecutionOrder(-50)]
 [UnityEngine.Scripting.APIUpdating.MovedFrom(true, sourceNamespace: "", sourceAssembly: "Assembly-CSharp", sourceClassName: "LevelJamFlow")]
 public class LevelFlowController : MonoBehaviour
 {
     [Header("Victory Screen")]
     [Tooltip("İndirdiğin Pixelify Sans (.ttf) fontunu buraya sürükle (Boş bırakırsan Player üzerindeki HUD fontunu otomatik alır!).")]
     public Font customPixelFont;
+    [SerializeField] private Sprite forestMotif;
 
     [Tooltip("Bölüm bittiğinde ekranda yazacak ana tebrik başlığı.")]
     public string victoryTitle = "BÖLÜM TAMAMLANDI!";
@@ -39,10 +41,25 @@ public class LevelFlowController : MonoBehaviour
     {
         WaitingForStartInteraction,
         Playing,
+        Paused,
+        Resuming,
         Completed
     }
 
+    private const float ResumeCountdownSeconds = 3f;
+    private static LevelFlowController pauseOwner;
+    private static float totalPausedTime;
+
+    public static bool IsGameplayPaused => pauseOwner != null;
+    public static float GameplayUnscaledTime =>
+        (IsGameplayPaused ? pauseOwner.pauseStartedAt : Time.unscaledTime) - totalPausedTime;
+    public static float GameplayUnscaledDeltaTime => IsGameplayPaused ? 0f : Time.unscaledDeltaTime;
+
     private StageState currentState = StageState.Playing;
+    private float pauseStartedAt;
+    private float resumeAt;
+    private float timeScaleBeforePause;
+    private bool audioPausedBeforePause;
     private float introFadeAlpha = 0f;
     private float outroFadeAlpha = 0f;
     private float playTimer = 0f;
@@ -52,15 +69,22 @@ public class LevelFlowController : MonoBehaviour
 
     // Butonlar için smooth hover animasyonu
     private readonly float[] buttonHoverProgress = new float[2];
-    private float cornerCutSize = 8f;
-
-    private Texture2D whiteTex;
-    private Texture2D vignetteTex;
     private GravityPlayerController cachedPlayer;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetPauseState()
+    {
+        pauseOwner = null;
+        totalPausedTime = 0f;
+    }
+
+    private void OnDisable()
+    {
+        RestoreGameplayAfterPause();
+    }
 
     private void Awake()
     {
-        CreateUITextures();
         SetupFinishTriggerCollider();
     }
 
@@ -83,31 +107,6 @@ public class LevelFlowController : MonoBehaviour
             currentState = StageState.Playing;
             introFadeAlpha = 0f;
         }
-    }
-
-    private void CreateUITextures()
-    {
-        whiteTex = new Texture2D(1, 1);
-        whiteTex.filterMode = FilterMode.Point;
-        whiteTex.SetPixel(0, 0, Color.white);
-        whiteTex.Apply();
-
-        int size = 128;
-        vignetteTex = new Texture2D(size, size, TextureFormat.RGBA32, false);
-        vignetteTex.wrapMode = TextureWrapMode.Clamp;
-        Vector2 center = new Vector2(size * 0.5f, size * 0.5f);
-        float maxDist = size * 0.5f;
-
-        for (int y = 0; y < size; y++)
-        {
-            for (int x = 0; x < size; x++)
-            {
-                float dist = Vector2.Distance(new Vector2(x, y), center) / maxDist;
-                float alpha = Mathf.SmoothStep(0.35f, 0.92f, Mathf.InverseLerp(0.15f, 1.05f, dist));
-                vignetteTex.SetPixel(x, y, new Color(0.02f, 0.04f, 0.09f, alpha));
-            }
-        }
-        vignetteTex.Apply();
     }
 
     /// <summary>
@@ -176,11 +175,32 @@ public class LevelFlowController : MonoBehaviour
         }
         else if (currentState == StageState.Playing)
         {
+            if (WasPausePressed())
+            {
+                PauseGameplay();
+                return;
+            }
+
             playTimer += Time.deltaTime;
 
             if (introFadeAlpha > 0f)
             {
                 introFadeAlpha = Mathf.MoveTowards(introFadeAlpha, 0f, dt * 3.5f);
+            }
+        }
+        else if (currentState == StageState.Paused)
+        {
+            if (WasPausePressed() || WasResumePressed()) BeginResumeCountdown();
+        }
+        else if (currentState == StageState.Resuming)
+        {
+            if (WasPausePressed())
+            {
+                currentState = StageState.Paused;
+            }
+            else if (Time.unscaledTime >= resumeAt)
+            {
+                RestoreGameplayAfterPause();
             }
         }
         else if (currentState == StageState.Completed)
@@ -193,6 +213,57 @@ public class LevelFlowController : MonoBehaviour
                 RestartOrLoadNextLevel();
             }
         }
+    }
+
+    private void PauseGameplay()
+    {
+        if (currentState != StageState.Playing || IsGameplayPaused) return;
+
+        timeScaleBeforePause = Time.timeScale;
+        audioPausedBeforePause = AudioListener.pause;
+        pauseStartedAt = Time.unscaledTime;
+        pauseOwner = this;
+        currentState = StageState.Paused;
+        System.Array.Clear(buttonHoverProgress, 0, buttonHoverProgress.Length);
+        Time.timeScale = 0f;
+        AudioListener.pause = true;
+    }
+
+    private void BeginResumeCountdown()
+    {
+        if (currentState != StageState.Paused) return;
+
+        resumeAt = Time.unscaledTime + ResumeCountdownSeconds;
+        currentState = StageState.Resuming;
+    }
+
+    private void RestoreGameplayAfterPause()
+    {
+        if (pauseOwner != this) return;
+
+        totalPausedTime += Time.unscaledTime - pauseStartedAt;
+        pauseOwner = null;
+        currentState = StageState.Playing;
+        Time.timeScale = timeScaleBeforePause;
+        AudioListener.pause = audioPausedBeforePause;
+    }
+
+    private static bool WasPausePressed()
+    {
+#if ENABLE_INPUT_SYSTEM
+        return Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame;
+#else
+        return Input.GetKeyDown(KeyCode.Escape);
+#endif
+    }
+
+    private static bool WasResumePressed()
+    {
+#if ENABLE_INPUT_SYSTEM
+        return Keyboard.current != null && Keyboard.current.enterKey.wasPressedThisFrame;
+#else
+        return Input.GetKeyDown(KeyCode.Return);
+#endif
     }
 
     private bool WasStartInteractionPressed()
@@ -249,7 +320,7 @@ public class LevelFlowController : MonoBehaviour
     /// </summary>
     public void TriggerLevelComplete(GravityPlayerController player)
     {
-        if (currentState == StageState.Completed) return;
+        if (currentState != StageState.Playing) return;
 
         currentState = StageState.Completed;
         stateTimer = 0f;
@@ -283,6 +354,7 @@ public class LevelFlowController : MonoBehaviour
 
     public void RestartOrLoadNextLevel()
     {
+        RestoreGameplayAfterPause();
         Time.timeScale = 1f;
 
         if (!string.IsNullOrEmpty(optionalNextLevelSceneName))
@@ -298,6 +370,7 @@ public class LevelFlowController : MonoBehaviour
 
     public void LoadMainMenu()
     {
+        RestoreGameplayAfterPause();
         Time.timeScale = 1f;
         if (!string.IsNullOrEmpty(mainMenuSceneName))
         {
@@ -311,285 +384,130 @@ public class LevelFlowController : MonoBehaviour
 
     private void OnGUI()
     {
-        if (whiteTex == null) CreateUITextures();
+        bool showingIntro = currentState == StageState.WaitingForStartInteraction || introFadeAlpha > 0.01f;
+        if (currentState == StageState.Playing && !showingIntro) return;
 
-        if (customPixelFont != null)
-        {
-            GUI.skin.font = customPixelFont;
-        }
+        int previousDepth = GUI.depth;
+        Color previousColor = GUI.color;
+        Matrix4x4 previousMatrix = GUI.matrix;
+        Font previousFont = GUI.skin.font;
+        GUI.depth = -100;
+        GUI.color = Color.white;
+        if (customPixelFont != null) GUI.skin.font = customPixelFont;
 
-        if (currentState == StageState.WaitingForStartInteraction || introFadeAlpha > 0.01f)
-        {
-            DrawStartScreenOverlay(introFadeAlpha);
-        }
+        if (currentState == StageState.Paused) DrawPauseMenu();
+        else if (currentState == StageState.Resuming) DrawResumeCountdown();
+        else if (currentState == StageState.Completed) DrawVictoryScreen(outroFadeAlpha);
+        else DrawStartScreenOverlay(introFadeAlpha);
 
-        if (currentState == StageState.Completed)
-        {
-            DrawOrnateVictoryScreen(outroFadeAlpha);
-        }
+        GUI.matrix = previousMatrix;
+        GUI.color = previousColor;
+        GUI.skin.font = previousFont;
+        GUI.depth = previousDepth;
     }
 
-    private void DrawOrnateVictoryScreen(float alpha)
+    private void DrawPauseMenu()
     {
-        float w = Screen.width;
-        float h = Screen.height;
+        ForestUi.Fill(new Rect(0f, 0f, Screen.width, Screen.height), ForestUi.Fade(ForestUi.Shadow, 0.23f));
+        PlaceSheet(378f, 215f, 1f);
+        DrawText(new Rect(23f, 23f, 330f, 42f), "OYUN DURAKLATILDI", 24, ForestUi.Paper);
+        ForestUi.Fill(new Rect(24f, 76f, 59f, 1f), ForestUi.Rule);
 
-        // 1. Arka Plan Sinematik Vignette Karartması
-        if (vignetteTex != null)
+        if (DrawMenuButton(0, new Rect(21f, 91f, 336f, 42f), "DEVAM ET", true, 1f))
         {
-            GUI.color = new Color(1f, 1f, 1f, alpha);
-            GUI.DrawTexture(new Rect(0f, 0f, w, h), vignetteTex, ScaleMode.StretchToFill, true);
+            BeginResumeCountdown();
+            return;
         }
+        if (DrawMenuButton(1, new Rect(21f, 143f, 336f, 42f), "ANA MENÜ", false, 1f))
+            LoadMainMenu();
+    }
 
-        // 2. Orta Pahlı (Chamfered) Pixel Art Zafer Paneli (Hafifçe süzülen animasyonlu)
-        float floatOffset = Mathf.Sin(Time.unscaledTime * 2.2f) * 4f;
-        float panelW = Mathf.Min(640f, w * 0.88f);
-        float panelH = 350f;
-        float panelX = (w - panelW) * 0.5f;
-        float panelY = ((h - panelH) * 0.45f) + floatOffset;
+    private void DrawResumeCountdown()
+    {
+        if (Event.current.type != EventType.Repaint) return;
 
-        Rect panelRect = new Rect(panelX, panelY, panelW, panelH);
+        int seconds = Mathf.Clamp(Mathf.CeilToInt(resumeAt - Time.unscaledTime), 1, (int)ResumeCountdownSeconds);
+        int numberSize = Mathf.Clamp(Mathf.RoundToInt(Screen.height * 0.052f), 24, 44);
+        int labelSize = Mathf.Clamp(Mathf.RoundToInt(numberSize * 0.42f), 12, 18);
+        float top = Mathf.Max(56f, Screen.height * 0.17f);
+        DrawText(new Rect(0f, top, Screen.width, numberSize + 6f), seconds.ToString(),
+            numberSize, ForestUi.Copper, TextAnchor.MiddleCenter);
+        DrawText(new Rect(0f, top + numberSize + 8f, Screen.width, labelSize + 8f),
+            "DEVAM EDİYOR", labelSize, ForestUi.Paper, TextAnchor.MiddleCenter);
+    }
 
-        DrawOrnateBeveledPanel(
-            panelRect,
-            new Color(0.05f, 0.08f, 0.15f, 0.95f * alpha),
-            new Color(0.25f, 1f, 0.78f, alpha),
-            new Color(0.12f, 0.48f, 0.45f, 0.85f * alpha),
-            cornerCutSize + 2f,
-            true);
-
-        // 3. Ana Başlık: "BÖLÜM TAMAMLANDI!"
-        DrawShadowedText(
-            new Rect(panelX, panelY + 22f, panelW, 56f),
-            victoryTitle,
-            42,
-            new Color(0.3f, 1f, 0.82f, alpha),
-            new Color(0.02f, 0.14f, 0.18f, 0.95f * alpha),
-            3f);
-
-        // Alt Başlık
-        DrawShadowedText(
-            new Rect(panelX, panelY + 76f, panelW, 30f),
-            victorySubtitle,
-            18,
-            new Color(1f, 0.86f, 0.35f, 0.95f * alpha),
-            new Color(0.15f, 0.08f, 0.02f, 0.9f * alpha),
-            2f);
-
-        // Dekoratif Elmaslı Ayırıcı Çizgi
-        float divW = panelW * 0.55f;
-        float divX = panelX + (panelW - divW) * 0.5f;
-        float divY = panelY + 114f;
-        DrawSolidRect(new Rect(divX, divY, divW, 2f), new Color(0.28f, 0.95f, 0.82f, 0.4f * alpha));
-        DrawSolidRect(new Rect(panelX + panelW * 0.5f - 4f, divY - 3f, 8f, 8f), new Color(1f, 0.85f, 0.3f, 0.95f * alpha));
-
-        // 4. SÜRE VE ÖLÜM İSTATİSTİK KUTUSU (İç Pahlı Kutu)
-        float statW = panelW - 110f;
-        float statH = 82f;
-        float statX = panelX + 55f;
-        float statY = panelY + 132f;
-
-        DrawOrnateBeveledPanel(
-            new Rect(statX, statY, statW, statH),
-            new Color(0.03f, 0.05f, 0.1f, 0.9f * alpha),
-            new Color(1f, 0.85f, 0.3f, 0.85f * alpha),
-            new Color(0.4f, 0.32f, 0.1f, 0.4f * alpha),
-            6f,
-            false);
+    private void DrawVictoryScreen(float alpha)
+    {
+        ForestUi.Fill(new Rect(0f, 0f, Screen.width, Screen.height), ForestUi.Fade(ForestUi.Shadow, alpha * 0.29f));
+        PlaceSheet(462f, 316f, alpha);
+        ForestUi.DrawSprite(forestMotif, new Rect(24f, 25f, 30f, 30f), alpha);
+        DrawText(new Rect(65f, 19f, 372f, 43f), victoryTitle, 25, ForestUi.Fade(ForestUi.Paper, alpha));
+        DrawText(new Rect(25f, 66f, 407f, 28f), victorySubtitle, 16, ForestUi.Fade(ForestUi.SoftPaper, alpha));
+        ForestUi.Fill(new Rect(25f, 107f, 412f, 1f), ForestUi.Fade(ForestUi.Rule, alpha * 0.6f));
 
         int minutes = Mathf.FloorToInt(finalCompletionTime / 60f);
         float seconds = finalCompletionTime % 60f;
-        string timeText = minutes > 0
-            ? $"TAMAMLAMA SÜRESİ :  {minutes:00}:{seconds:00.00}"
-            : $"TAMAMLAMA SÜRESİ :  {finalCompletionTime:F2} SANİYE";
+        string elapsed = minutes > 0 ? $"{minutes:00}:{seconds:00.00}" : $"{seconds:F2} sn";
+        DrawText(new Rect(25f, 122f, 198f, 22f), "SÜRE", 13, ForestUi.Fade(ForestUi.Moss, alpha));
+        DrawText(new Rect(242f, 122f, 195f, 22f), "ÖLÜM", 13, ForestUi.Fade(ForestUi.Moss, alpha));
+        DrawText(new Rect(25f, 145f, 198f, 32f), elapsed, 25, ForestUi.Fade(ForestUi.Paper, alpha));
+        DrawText(new Rect(242f, 145f, 195f, 32f), finalDeathCount.ToString(), 25, ForestUi.Fade(ForestUi.Paper, alpha));
 
-        DrawShadowedText(
-            new Rect(statX, statY + 12f, statW, 32f),
-            timeText,
-            22,
-            new Color(1f, 0.92f, 0.35f, alpha),
-            new Color(0f, 0f, 0f, 0.9f * alpha),
-            2f);
-
-        DrawShadowedText(
-            new Rect(statX, statY + 44f, statW, 26f),
-            $"TOPLAM ÖLÜM :  {finalDeathCount}",
-            16,
-            new Color(0.85f, 0.92f, 1f, 0.9f * alpha),
-            new Color(0f, 0f, 0f, 0.85f * alpha),
-            1.5f);
-
-        // 5. SMOOTH HOVER BUTONLARI ("TEKRAR OYNA [R]" ve "ANA MENÜ")
-        float btnW = 240f;
-        float btnH = 50f;
-        float btnGap = 24f;
-        float totalBtnsW = btnW * 2f + btnGap;
-        float startBtnX = panelX + (panelW - totalBtnsW) * 0.5f;
-        float btnY = panelY + panelH - 76f;
-
-        string playAgainLabel = string.IsNullOrEmpty(optionalNextLevelSceneName) ? "↻  TEKRAR OYNA [R]" : "▶  SONRAKİ BÖLÜM";
-
-        if (DrawFancySmoothButton(0, new Rect(startBtnX, btnY, btnW, btnH), playAgainLabel,
-            new Color(0.22f, 0.95f, 0.68f, alpha), new Color(0.06f, 0.14f, 0.15f, 0.94f * alpha)))
+        string next = string.IsNullOrEmpty(optionalNextLevelSceneName) ? "TEKRAR OYNA [R]" : "SONRAKİ BÖLÜM";
+        if (DrawMenuButton(0, new Rect(22f, 202f, 418f, 41f), next, true, alpha))
         {
             RestartOrLoadNextLevel();
+            return;
         }
-
-        if (DrawFancySmoothButton(1, new Rect(startBtnX + btnW + btnGap, btnY, btnW, btnH), "⌂  ANA MENÜ",
-            new Color(0.35f, 0.85f, 1f, alpha), new Color(0.06f, 0.11f, 0.18f, 0.94f * alpha)))
-        {
+        if (DrawMenuButton(1, new Rect(22f, 253f, 418f, 41f), "ANA MENÜ", false, alpha))
             LoadMainMenu();
-        }
     }
 
     private void DrawStartScreenOverlay(float alpha)
     {
-        float w = Screen.width;
-        float h = Screen.height;
-
-        float bandW = Mathf.Min(640f, w * 0.85f);
-        float bandH = 210f;
-        float bandX = (w - bandW) * 0.5f;
-        float bandY = (h - bandH) * 0.5f;
-
-        DrawOrnateBeveledPanel(
-            new Rect(bandX, bandY, bandW, bandH),
-            new Color(0.05f, 0.08f, 0.15f, 0.94f * alpha),
-            new Color(0.28f, 0.95f, 0.82f, alpha),
-            new Color(0.12f, 0.45f, 0.52f, 0.8f * alpha),
-            cornerCutSize,
-            true);
-
-        DrawShadowedText(new Rect(bandX, bandY + 24f, bandW, 56f), levelTitle, 44, new Color(0.3f, 1f, 0.85f, alpha), new Color(0f, 0f, 0f, 0.9f * alpha), 3f);
-        DrawShadowedText(new Rect(bandX, bandY + 86f, bandW, 32f), levelSubtitle, 18, new Color(0.9f, 0.95f, 1f, 0.9f * alpha), new Color(0f, 0f, 0f, 0.8f * alpha), 2f);
-
-        float pulse = 0.55f + 0.45f * Mathf.Sin(Time.unscaledTime * 5f);
-        DrawShadowedText(new Rect(bandX, bandY + 142f, bandW, 36f), "[ BAŞLAMAK İÇİN SPACE VEYA SOL TIK BAS ]", 16, new Color(1f, 0.88f, 0.25f, pulse * alpha), new Color(0f, 0f, 0f, 0.8f * alpha), 2f);
+        PlaceSheet(438f, 179f, alpha);
+        DrawText(new Rect(24f, 19f, 388f, 48f), levelTitle, 32, ForestUi.Fade(ForestUi.Paper, alpha));
+        DrawText(new Rect(24f, 73f, 388f, 31f), levelSubtitle, 17, ForestUi.Fade(ForestUi.SoftPaper, alpha));
+        ForestUi.Fill(new Rect(24f, 118f, 390f, 1f), ForestUi.Fade(ForestUi.Rule, alpha * 0.6f));
+        DrawText(new Rect(24f, 129f, 388f, 27f), "SPACE / SOL TIK  ·  BAŞLA", 14, ForestUi.Fade(ForestUi.Moss, alpha));
     }
 
-    private bool DrawFancySmoothButton(int index, Rect baseRect, string label, Color accentColor, Color darkBgColor)
+    private static void PlaceSheet(float width, float height, float alpha)
     {
-        Vector2 mousePos = Event.current.mousePosition;
-        bool isHovered = baseRect.Contains(mousePos);
+        float scale = Mathf.Min(1f, Mathf.Min(Screen.width * 0.82f / width, Screen.height * 0.8f / height));
+        Vector3 offset = new Vector3(Screen.width * 0.075f, (Screen.height - height * scale) * 0.5f);
+        GUI.matrix = GUI.matrix * Matrix4x4.TRS(offset, Quaternion.identity, new Vector3(scale, scale, 1f));
+        ForestUi.DrawSheet(new Rect(0f, 0f, width, height), alpha);
+    }
 
+    private bool DrawMenuButton(int index, Rect rect, string label, bool primary, float alpha)
+    {
         if (Event.current.type == EventType.Repaint)
         {
-            float target = isHovered ? 1f : 0f;
+            float target = rect.Contains(Event.current.mousePosition) ? 1f : 0f;
             buttonHoverProgress[index] = Mathf.MoveTowards(buttonHoverProgress[index], target, Time.unscaledDeltaTime * 12f);
         }
 
-        float hoverT = Mathf.SmoothStep(0f, 1f, buttonHoverProgress[index]);
-        float extraW = hoverT * 16f;
-        float extraH = hoverT * 4f;
-        float liftY = hoverT * -2f;
-
-        Rect animRect = new Rect(
-            baseRect.x - extraW * 0.5f,
-            baseRect.y + liftY - extraH * 0.5f,
-            baseRect.width + extraW,
-            baseRect.height + extraH);
-
-        Color currentBg = Color.Lerp(darkBgColor, Color.Lerp(darkBgColor, accentColor, 0.28f), hoverT);
-        Color currentOuter = Color.Lerp(accentColor * 0.85f, Color.white, hoverT * 0.8f);
-        currentOuter.a = accentColor.a;
-        Color currentInner = Color.Lerp(new Color(accentColor.r, accentColor.g, accentColor.b, 0.25f * accentColor.a), accentColor, hoverT);
-
-        DrawOrnateBeveledPanel(animRect, currentBg, currentOuter, currentInner, 6f, false, hoverT);
-
-        string displayLabel = hoverT > 0.35f ? $"» {label} «" : label;
-        Color textColor = Color.Lerp(accentColor, Color.white, hoverT * 0.9f);
-        int fontSize = Mathf.RoundToInt(Mathf.Lerp(16f, 18f, hoverT));
-
-        DrawShadowedText(animRect, displayLabel, fontSize, textColor, new Color(0f, 0f, 0f, 0.85f * accentColor.a), 2f);
-
-        return GUI.Button(animRect, GUIContent.none, GUIStyle.none);
+        float hover = buttonHoverProgress[index];
+        ForestUi.DrawMenuRow(rect, hover, alpha, primary);
+        Rect text = new Rect(rect.x + 34f, rect.y, rect.width - 46f, rect.height);
+        DrawText(text, label, 17, ForestUi.Fade(Color.Lerp(ForestUi.Paper, ForestUi.Copper, hover * 0.5f), alpha));
+        return GUI.Button(rect, GUIContent.none, GUIStyle.none);
     }
 
-    private void DrawOrnateBeveledPanel(Rect rect, Color bgColor, Color outerBorderColor, Color innerRimColor, float cut, bool drawCornerPins, float glowBoost = 0f)
+    private static void DrawText(Rect rect, string text, int size, Color color, TextAnchor alignment = TextAnchor.MiddleLeft)
     {
-        float c = Mathf.Floor(cut);
-
-        Rect shadowRect = new Rect(rect.x + 4f, rect.y + 6f, rect.width, rect.height);
-        DrawChamferedRect(shadowRect, new Color(0f, 0f, 0f, 0.55f * outerBorderColor.a), c);
-
-        if (glowBoost > 0.05f)
+        var style = new GUIStyle(GUI.skin.label)
         {
-            Rect glowRect = new Rect(rect.x - 3f, rect.y - 3f, rect.width + 6f, rect.height + 6f);
-            Color glowCol = outerBorderColor;
-            glowCol.a = 0.22f * glowBoost;
-            DrawChamferedRect(glowRect, glowCol, c + 2f);
-        }
-
-        DrawChamferedRect(rect, outerBorderColor, c);
-
-        float border = 3f;
-        Rect innerRect = new Rect(rect.x + border, rect.y + border, rect.width - border * 2f, rect.height - border * 2f);
-        DrawChamferedRect(innerRect, bgColor, Mathf.Max(2f, c - border));
-
-        float highlightCut = Mathf.Max(2f, c - border);
-        DrawSolidRect(new Rect(innerRect.x + highlightCut, innerRect.y + 2f, innerRect.width - highlightCut * 2f, 3f), new Color(1f, 1f, 1f, (0.12f + glowBoost * 0.12f) * outerBorderColor.a));
-        DrawSolidRect(new Rect(innerRect.x + highlightCut, innerRect.yMax - 4f, innerRect.width - highlightCut * 2f, 3f), new Color(0f, 0f, 0f, 0.35f * outerBorderColor.a));
-
-        float rimOffset = 6f;
-        Rect rimRect = new Rect(rect.x + rimOffset, rect.y + rimOffset, rect.width - rimOffset * 2f, rect.height - rimOffset * 2f);
-        DrawChamferedOutlineOnly(rimRect, innerRimColor, Mathf.Max(2f, c - 4f), 1.5f);
-
-        if (drawCornerPins)
-        {
-            float pinSize = 4f;
-            float pinInset = c + 3f;
-            Color pinCol = Color.Lerp(outerBorderColor, Color.white, 0.35f);
-            DrawSolidRect(new Rect(rect.x + pinInset, rect.y + pinInset, pinSize, pinSize), pinCol);
-            DrawSolidRect(new Rect(rect.xMax - pinInset - pinSize, rect.y + pinInset, pinSize, pinSize), pinCol);
-            DrawSolidRect(new Rect(rect.x + pinInset, rect.yMax - pinInset - pinSize, pinSize, pinSize), pinCol);
-            DrawSolidRect(new Rect(rect.xMax - pinInset - pinSize, rect.yMax - pinInset - pinSize, pinSize, pinSize), pinCol);
-        }
-
-        GUI.color = Color.white;
-    }
-
-    private void DrawChamferedRect(Rect r, Color col, float cut)
-    {
-        float c1 = Mathf.Floor(cut);
-        float c2 = Mathf.Floor(cut * 0.5f);
-
-        GUI.color = col;
-        GUI.DrawTexture(new Rect(r.x, r.y + c1, r.width, r.height - c1 * 2f), whiteTex);
-        GUI.DrawTexture(new Rect(r.x + c2, r.y + c2, r.width - c2 * 2f, c1 - c2), whiteTex);
-        GUI.DrawTexture(new Rect(r.x + c2, r.yMax - c1, r.width - c2 * 2f, c1 - c2), whiteTex);
-        GUI.DrawTexture(new Rect(r.x + c1, r.y, r.width - c1 * 2f, c2), whiteTex);
-        GUI.DrawTexture(new Rect(r.x + c1, r.yMax - c2, r.width - c1 * 2f, c2), whiteTex);
-    }
-
-    private void DrawChamferedOutlineOnly(Rect r, Color col, float cut, float thickness)
-    {
-        GUI.color = col;
-        GUI.DrawTexture(new Rect(r.x + cut, r.y, r.width - cut * 2f, thickness), whiteTex);
-        GUI.DrawTexture(new Rect(r.x + cut, r.yMax - thickness, r.width - cut * 2f, thickness), whiteTex);
-        GUI.DrawTexture(new Rect(r.x, r.y + cut, thickness, r.height - cut * 2f), whiteTex);
-        GUI.DrawTexture(new Rect(r.xMax - thickness, r.y + cut, thickness, r.height - cut * 2f), whiteTex);
-    }
-
-    private void DrawSolidRect(Rect r, Color col)
-    {
-        GUI.color = col;
-        GUI.DrawTexture(r, whiteTex);
-    }
-
-    private void DrawShadowedText(Rect rect, string text, int fontSize, Color mainColor, Color shadowColor, float shadowOffset)
-    {
-        GUIStyle style = new GUIStyle(GUI.skin.label)
-        {
-            alignment = TextAnchor.MiddleCenter,
-            fontSize = fontSize,
-            fontStyle = FontStyle.Bold
+            alignment = alignment,
+            fontSize = size,
+            fontStyle = FontStyle.Bold,
+            padding = new RectOffset(),
+            richText = false
         };
-
-        style.normal.textColor = shadowColor;
-        GUI.color = Color.white;
-        GUI.Label(new Rect(rect.x + shadowOffset, rect.y + shadowOffset, rect.width, rect.height), text, style);
-
-        style.normal.textColor = mainColor;
+        style.normal.textColor = ForestUi.Fade(ForestUi.Shadow, color.a);
+        GUI.Label(new Rect(rect.x + 1f, rect.y + 1f, rect.width, rect.height), text, style);
+        style.normal.textColor = color;
         GUI.Label(rect, text, style);
     }
 }

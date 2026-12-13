@@ -99,7 +99,7 @@ public class SparseCheckpoint : MonoBehaviour
         if (restTime < restDuration) return;
         if (!player.TryActivateCheckpoint(checkpointIndex, transform.position + respawnOffset)) return;
         activated = true;
-        activatedAt = Time.unscaledTime;
+        activatedAt = LevelFlowController.GameplayUnscaledTime;
     }
 
     private void OnTriggerExit2D(Collider2D other)
@@ -120,7 +120,7 @@ public class SparseCheckpoint : MonoBehaviour
         Color oldColor = GUI.color;
         float unit = Screen.height / (view.orthographicSize * 2f);
         Vector2 foot = new Vector2(point.x, Screen.height - point.y);
-        if (candidate != null || (activated && Time.unscaledTime - activatedAt < 3.5f))
+        if (candidate != null || (activated && LevelFlowController.GameplayUnscaledTime - activatedAt < 3.5f))
         {
             if (labelStyle == null) labelStyle = new GUIStyle(GUI.skin.label)
             {

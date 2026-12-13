@@ -13,7 +13,7 @@ public class LevelStartTutorial : MonoBehaviour
     private static readonly string[] Actions =
     {
         "Yürü · Havada yön ver", "Yerçekiminin tersine zıpla", "Nişan al · Küre fırlat",
-        "Yerçekimini yüzeye hizala", "Havada basılı tut · Odaklan"
+        "Yerçekimini yüzeye hizala", "Basılı tut · Zamanı yavaşlat"
     };
     private static readonly Vector2[] Offsets =
     {
@@ -51,7 +51,7 @@ public class LevelStartTutorial : MonoBehaviour
 
     private void Update()
     {
-        if (player == null) return;
+        if (player == null || LevelFlowController.IsGameplayPaused) return;
         if (view == null) view = Camera.main;
         if (lastDeathCount != player.DeathCount)
         {
@@ -65,10 +65,10 @@ public class LevelStartTutorial : MonoBehaviour
             float nearby = 1f - Mathf.InverseLerp(visibleRadius, visibleRadius + fadeDistance, distance);
             bool unlocked = IsHintUnlocked(i);
             if (unlocked && nearby > 0.35f && visibleSince[i] < 0f)
-                visibleSince[i] = Time.unscaledTime;
+                visibleSince[i] = LevelFlowController.GameplayUnscaledTime;
             // Ambient writing fades on its own; pointer position and held inputs never affect it.
             float dissolve = visibleSince[i] < 0f ? 1f : 1f - Mathf.SmoothStep(0f, 1f,
-                Mathf.InverseLerp(12f, 16f, Time.unscaledTime - visibleSince[i]));
+                Mathf.InverseLerp(12f, 16f, LevelFlowController.GameplayUnscaledTime - visibleSince[i]));
             float target = unlocked ? nearby * dissolve : 0f;
             opacity[i] = Mathf.MoveTowards(opacity[i], target, Time.unscaledDeltaTime * 1.4f);
         }
@@ -112,12 +112,12 @@ public class LevelStartTutorial : MonoBehaviour
             // Separate soft wisps drift behind the carved lettering without a panel or border.
             for (int wisp = 0; wisp < 3; wisp++)
             {
-                float drift = Mathf.Sin(Time.unscaledTime * 0.22f + i * 2f + wisp) * size * 0.75f;
+                float drift = Mathf.Sin(LevelFlowController.GameplayUnscaledTime * 0.22f + i * 2f + wisp) * size * 0.75f;
                 GUI.color = new Color(0.55f, 0.64f, 0.61f, opacity[i] * 0.035f);
                 GUI.DrawTexture(new Rect(area.x + drift + wisp * size * 2f, area.y + wisp * size * 0.3f,
                     area.width * 0.65f, area.height * 0.8f), mist);
             }
-            float breath = 0.87f + 0.13f * Mathf.Sin(Time.unscaledTime * 0.7f + i * 1.8f);
+            float breath = 0.87f + 0.13f * Mathf.Sin(LevelFlowController.GameplayUnscaledTime * 0.7f + i * 1.8f);
             float alpha = opacity[i] * breath;
             keyStyle.fontSize = Mathf.RoundToInt(size);
             actionStyle.fontSize = Mathf.RoundToInt(size * 0.62f);

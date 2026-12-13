@@ -301,7 +301,7 @@ public class GravityImpactVFXRunner : MonoBehaviour
 
         while (elapsed < duration)
         {
-            elapsed += Time.unscaledDeltaTime;
+            elapsed += LevelFlowController.GameplayUnscaledDeltaTime;
             float t = Mathf.Clamp01(elapsed / duration);
 
             float easedT = 1f - Mathf.Pow(1f - t, 3f);
@@ -326,7 +326,8 @@ public class GravityImpactVFXRunner : MonoBehaviour
         }
 
         ringRenderer.enabled = false;
-        yield return new WaitForSecondsRealtime(0.25f);
+        float cleanupAt = LevelFlowController.GameplayUnscaledTime + 0.25f;
+        yield return new WaitUntil(() => LevelFlowController.GameplayUnscaledTime >= cleanupAt);
         Destroy(gameObject);
     }
 }

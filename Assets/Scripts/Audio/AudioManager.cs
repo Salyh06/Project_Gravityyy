@@ -50,20 +50,27 @@ public class AudioManager : MonoBehaviour
 
     private void Awake()
     {
-        if (Instance == null)
+        if (Instance != null && Instance != this)
         {
-            Instance = this;
-            DontDestroyOnLoad(gameObject);
-            EnsureAudioSources();
-        }
-        else
-        {
+            gameObject.SetActive(false);
             Destroy(gameObject);
+            return;
         }
+
+        Instance = this;
+        DontDestroyOnLoad(gameObject);
+        EnsureAudioSources();
+    }
+
+    private void OnEnable()
+    {
+        if (Instance == null) Instance = this;
     }
 
     private void Start()
     {
+        if (Instance != this) return;
+
         if (backgroundMusic != null && musicSource != null)
         {
             musicSource.clip = backgroundMusic;
@@ -77,6 +84,11 @@ public class AudioManager : MonoBehaviour
             ambianceSource.loop = true;
             ambianceSource.Play();
         }
+    }
+
+    private void OnDestroy()
+    {
+        if (Instance == this) Instance = null;
     }
 
     private void Update()

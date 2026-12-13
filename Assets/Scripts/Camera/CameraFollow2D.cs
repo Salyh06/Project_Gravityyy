@@ -220,6 +220,8 @@ public class CameraFollow2D : MonoBehaviour
 
     private void LateUpdate()
     {
+        if (LevelFlowController.IsGameplayPaused) return;
+
         if (target == null)
         {
             FindTargetIfNeeded();
