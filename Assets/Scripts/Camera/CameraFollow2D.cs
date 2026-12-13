@@ -303,10 +303,10 @@ public class CameraFollow2D : MonoBehaviour
         Vector3 shakeOffset = Vector3.zero;
         if (shakeTimer > 0f)
         {
-            shakeTimer -= dt;
             float damper = Mathf.Clamp01(shakeTimer / shakeTotalDuration);
             Vector2 randomCircle = Random.insideUnitCircle * (shakeMagnitude * damper);
             shakeOffset = new Vector3(randomCircle.x, randomCircle.y, 0f);
+            shakeTimer -= dt;
         }
 
         transform.position = cameraFocusCenter + shakeOffset;

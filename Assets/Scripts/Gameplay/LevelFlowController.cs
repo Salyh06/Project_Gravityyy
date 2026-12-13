@@ -13,6 +13,8 @@ public class LevelFlowController : MonoBehaviour
     [Tooltip("İndirdiğin Pixelify Sans (.ttf) fontunu buraya sürükle (Boş bırakırsan Player üzerindeki HUD fontunu otomatik alır!).")]
     public Font customPixelFont;
     [SerializeField] private Sprite forestMotif;
+    [SerializeField] private Texture2D woodlandButtons;
+    [SerializeField] private Texture2D woodlandFrame;
 
     [Tooltip("Bölüm bittiğinde ekranda yazacak ana tebrik başlığı.")]
     public string victoryTitle = "BÖLÜM TAMAMLANDI!";
@@ -67,8 +69,11 @@ public class LevelFlowController : MonoBehaviour
     private int finalDeathCount = 0;
     private float stateTimer = 0f;
 
-    // Butonlar için smooth hover animasyonu
     private readonly float[] buttonHoverProgress = new float[2];
+    private readonly FloatingButtonLabel resumeLabel = new FloatingButtonLabel(new Rect(24f, 79f, 338f, 48f));
+    private readonly FloatingButtonLabel mainMenuLabel = new FloatingButtonLabel(new Rect(24f, 139f, 338f, 48f));
+    private GUIStyle pauseLabelStyle;
+    private int lastPauseLabelFrame = -1;
     private GravityPlayerController cachedPlayer;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -224,7 +229,7 @@ public class LevelFlowController : MonoBehaviour
         pauseStartedAt = Time.unscaledTime;
         pauseOwner = this;
         currentState = StageState.Paused;
-        System.Array.Clear(buttonHoverProgress, 0, buttonHoverProgress.Length);
+        ResetPauseLabels();
         Time.timeScale = 0f;
         AudioListener.pause = true;
     }
@@ -235,6 +240,14 @@ public class LevelFlowController : MonoBehaviour
 
         resumeAt = Time.unscaledTime + ResumeCountdownSeconds;
         currentState = StageState.Resuming;
+        ResetPauseLabels();
+    }
+
+    internal static void ReleaseDeathHitStop()
+    {
+        // A pause owns the clock until its countdown finishes.
+        if (IsGameplayPaused) pauseOwner.timeScaleBeforePause = 1f;
+        else Time.timeScale = 1f;
     }
 
     private void RestoreGameplayAfterPause()
@@ -320,7 +333,7 @@ public class LevelFlowController : MonoBehaviour
     /// </summary>
     public void TriggerLevelComplete(GravityPlayerController player)
     {
-        if (currentState != StageState.Playing) return;
+        if (currentState != StageState.Playing || (player != null && player.IsRespawning)) return;
 
         currentState = StageState.Completed;
         stateTimer = 0f;
@@ -408,18 +421,58 @@ public class LevelFlowController : MonoBehaviour
 
     private void DrawPauseMenu()
     {
-        ForestUi.Fill(new Rect(0f, 0f, Screen.width, Screen.height), ForestUi.Fade(ForestUi.Shadow, 0.23f));
-        PlaceSheet(378f, 215f, 1f);
-        DrawText(new Rect(23f, 23f, 330f, 42f), "OYUN DURAKLATILDI", 24, ForestUi.Paper);
-        ForestUi.Fill(new Rect(24f, 76f, 59f, 1f), ForestUi.Rule);
+        ForestUi.Fill(new Rect(0f, 0f, Screen.width, Screen.height), ForestUi.Fade(ForestUi.Shadow, 0.13f));
+        PlaceSheet(386f, 221f, 1f);
+        ForestUi.DrawSprite(forestMotif, new Rect(25f, 25f, 26f, 26f), 1f);
+        DrawText(new Rect(62f, 19f, 298f, 40f), "OYUN DURAKLATILDI", 24, ForestUi.Paper);
 
-        if (DrawMenuButton(0, new Rect(21f, 91f, 336f, 42f), "DEVAM ET", true, 1f))
+        if (pauseLabelStyle == null || pauseLabelStyle.font != GUI.skin.font)
+        {
+            pauseLabelStyle = new GUIStyle(GUI.skin.label)
+            {
+                font = GUI.skin.font,
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 18,
+                fontStyle = FontStyle.Bold,
+                padding = new RectOffset(),
+                margin = new RectOffset(),
+                richText = false
+            };
+        }
+
+        resumeLabel.SetText("DEVAM ET", pauseLabelStyle, true);
+        mainMenuLabel.SetText("ANA MENÜ", pauseLabelStyle, true);
+        if (Event.current.type == EventType.Repaint && lastPauseLabelFrame != Time.frameCount)
+        {
+            lastPauseLabelFrame = Time.frameCount;
+            Vector2 pointer = Event.current.mousePosition;
+            resumeLabel.Step(resumeLabel.Bounds.Contains(pointer), Time.unscaledDeltaTime);
+            mainMenuLabel.Step(mainMenuLabel.Bounds.Contains(pointer), Time.unscaledDeltaTime);
+        }
+
+        if (DrawPauseButton(resumeLabel, true))
         {
             BeginResumeCountdown();
             return;
         }
-        if (DrawMenuButton(1, new Rect(21f, 143f, 336f, 42f), "ANA MENÜ", false, 1f))
-            LoadMainMenu();
+        if (DrawPauseButton(mainMenuLabel, false)) LoadMainMenu();
+    }
+
+    private bool DrawPauseButton(FloatingButtonLabel label, bool primary)
+    {
+        Rect rect = label.Bounds;
+        float hover = Mathf.SmoothStep(0f, 1f, label.Hover);
+        bool pressed = rect.Contains(Event.current.mousePosition) && GUIUtility.hotControl != 0;
+        ForestUi.DrawWoodlandButton(woodlandButtons, rect, hover, 1f, pressed, primary);
+        label.Draw(rect.center, pauseLabelStyle, Color.Lerp(ForestUi.Paper, ForestUi.Copper, hover * 0.45f));
+        return GUI.Button(rect, GUIContent.none, GUIStyle.none);
+    }
+
+    private void ResetPauseLabels()
+    {
+        resumeLabel.Reset();
+        mainMenuLabel.Reset();
+        lastPauseLabelFrame = -1;
     }
 
     private void DrawResumeCountdown()
@@ -448,8 +501,8 @@ public class LevelFlowController : MonoBehaviour
         int minutes = Mathf.FloorToInt(finalCompletionTime / 60f);
         float seconds = finalCompletionTime % 60f;
         string elapsed = minutes > 0 ? $"{minutes:00}:{seconds:00.00}" : $"{seconds:F2} sn";
-        DrawText(new Rect(25f, 122f, 198f, 22f), "SÜRE", 13, ForestUi.Fade(ForestUi.Moss, alpha));
-        DrawText(new Rect(242f, 122f, 195f, 22f), "ÖLÜM", 13, ForestUi.Fade(ForestUi.Moss, alpha));
+        DrawText(new Rect(25f, 122f, 198f, 22f), "SÜRE", 13, ForestUi.Fade(ForestUi.Mist, alpha));
+        DrawText(new Rect(242f, 122f, 195f, 22f), "ÖLÜM", 13, ForestUi.Fade(ForestUi.Mist, alpha));
         DrawText(new Rect(25f, 145f, 198f, 32f), elapsed, 25, ForestUi.Fade(ForestUi.Paper, alpha));
         DrawText(new Rect(242f, 145f, 195f, 32f), finalDeathCount.ToString(), 25, ForestUi.Fade(ForestUi.Paper, alpha));
 
@@ -469,29 +522,30 @@ public class LevelFlowController : MonoBehaviour
         DrawText(new Rect(24f, 19f, 388f, 48f), levelTitle, 32, ForestUi.Fade(ForestUi.Paper, alpha));
         DrawText(new Rect(24f, 73f, 388f, 31f), levelSubtitle, 17, ForestUi.Fade(ForestUi.SoftPaper, alpha));
         ForestUi.Fill(new Rect(24f, 118f, 390f, 1f), ForestUi.Fade(ForestUi.Rule, alpha * 0.6f));
-        DrawText(new Rect(24f, 129f, 388f, 27f), "SPACE / SOL TIK  ·  BAŞLA", 14, ForestUi.Fade(ForestUi.Moss, alpha));
+        DrawText(new Rect(24f, 129f, 388f, 27f), "SPACE / SOL TIK  ·  BAŞLA", 14, ForestUi.Fade(ForestUi.Mist, alpha));
     }
 
-    private static void PlaceSheet(float width, float height, float alpha)
+    private void PlaceSheet(float width, float height, float alpha)
     {
         float scale = Mathf.Min(1f, Mathf.Min(Screen.width * 0.82f / width, Screen.height * 0.8f / height));
         Vector3 offset = new Vector3(Screen.width * 0.075f, (Screen.height - height * scale) * 0.5f);
         GUI.matrix = GUI.matrix * Matrix4x4.TRS(offset, Quaternion.identity, new Vector3(scale, scale, 1f));
-        ForestUi.DrawSheet(new Rect(0f, 0f, width, height), alpha);
+        ForestUi.DrawSheet(woodlandFrame, new Rect(0f, 0f, width, height), alpha);
     }
 
     private bool DrawMenuButton(int index, Rect rect, string label, bool primary, float alpha)
     {
+        bool hovered = rect.Contains(Event.current.mousePosition);
         if (Event.current.type == EventType.Repaint)
         {
-            float target = rect.Contains(Event.current.mousePosition) ? 1f : 0f;
+            float target = hovered ? 1f : 0f;
             buttonHoverProgress[index] = Mathf.MoveTowards(buttonHoverProgress[index], target, Time.unscaledDeltaTime * 12f);
         }
 
         float hover = buttonHoverProgress[index];
-        ForestUi.DrawMenuRow(rect, hover, alpha, primary);
-        Rect text = new Rect(rect.x + 34f, rect.y, rect.width - 46f, rect.height);
-        DrawText(text, label, 17, ForestUi.Fade(Color.Lerp(ForestUi.Paper, ForestUi.Copper, hover * 0.5f), alpha));
+        ForestUi.DrawWoodlandButton(woodlandButtons, rect, hover, alpha, hovered && GUIUtility.hotControl != 0, primary);
+        Color text = ForestUi.Fade(Color.Lerp(ForestUi.Paper, ForestUi.Copper, hover * 0.5f), alpha);
+        DrawText(rect, label, 18, text, TextAnchor.MiddleCenter);
         return GUI.Button(rect, GUIContent.none, GUIStyle.none);
     }
 

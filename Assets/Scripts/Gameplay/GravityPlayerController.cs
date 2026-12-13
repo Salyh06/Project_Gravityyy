@@ -204,6 +204,7 @@ public class GravityPlayerController : MonoBehaviour
     [Header("11. Pixel Art Oyun İçi HUD (Pusula + Odak Barı + Sayaçlar)")]
     [Tooltip("İndirdiğin Pixelify Sans (.ttf) fontunu buraya da sürükle ki oyun içi HUD ana menüyle birebir aynı piksel fontta olsun!")]
     public Font hudPixelFont;
+    [SerializeField] private Texture2D woodlandFocusGauge;
 
     [Tooltip("Sol üstte 360° dönen Canlı Yerçekimi Pusulası ve Düşüş Hızı (km/s) gösterilsin mi?")]
     public bool showGravityCompassHUD = true;
@@ -227,6 +228,8 @@ public class GravityPlayerController : MonoBehaviour
     private Collider2D playerCollider;
     private CircleCollider2D circleCollider;
     private SpriteRenderer playerSpriteRenderer;
+    private PlayerSurfaceFeedback surfaceFeedback;
+    private Vector2 incomingSurfaceVelocity;
     private PhysicsMaterial2D zeroFrictionBounceMat;
     private TrailRenderer playerTrail;
     private Gradient normalTrailGradient;
@@ -269,6 +272,19 @@ public class GravityPlayerController : MonoBehaviour
     private readonly Collider2D[] hazardOverlapHits = new Collider2D[8];
     private int currentCheckpointIndex;
     private Vector3 checkpointSpawnPosition;
+    private const float DeathHitStopDuration = 0.08f;
+    private const float DeathBurstDuration = 0.16f;
+
+    private enum DeathPhase { None, HitStop, Burst }
+
+    internal bool IsRespawning => deathPhase != DeathPhase.None;
+
+    private DeathPhase deathPhase;
+    private float deathPhaseStartedAt;
+    private Vector3 deathPosition;
+    private bool deathSpriteWasEnabled;
+    private bool deathBodyWasSimulated;
+    private DeathPixelBurst deathBurst;
     private int lastRespawnFrame = -1;
     private Vector3 initialSpawnPosition;
     private Quaternion initialSpawnRotation;
@@ -283,6 +299,11 @@ public class GravityPlayerController : MonoBehaviour
         jumpForce = FixedJumpForce;
         rb = GetComponent<Rigidbody2D>();
         playerSpriteRenderer = GetComponent<SpriteRenderer>();
+        if (playerSpriteRenderer != null)
+        {
+            surfaceFeedback = new PlayerSurfaceFeedback(playerSpriteRenderer);
+            playerSpriteRenderer = surfaceFeedback.Renderer;
+        }
         rb.freezeRotation = true;
         rb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
 
@@ -459,7 +480,7 @@ public class GravityPlayerController : MonoBehaviour
                 int dy = Mathf.Abs(y - 12);
                 if (x >= 4 && x <= 13 && dy <= 2)
                 {
-                    compassArrowTex.SetPixel(x, y, ForestUi.Moss);
+                    compassArrowTex.SetPixel(x, y, ForestUi.Mist);
                 }
                 if (x >= 12 && x <= 20 && dy <= (20 - x))
                 {
@@ -578,6 +599,8 @@ public class GravityPlayerController : MonoBehaviour
 
     private void OnDisable()
     {
+        if (IsRespawning) RestoreDeathVisuals();
+        surfaceFeedback?.Reset();
         SetFocusAbilityState(false);
 
         if (mainCam != null && mainCam.orthographic && baseCameraOrthoSize > 0f)
@@ -591,15 +614,27 @@ public class GravityPlayerController : MonoBehaviour
         }
     }
 
+    private void OnDestroy()
+    {
+        deathBurst?.Dispose();
+        surfaceFeedback?.Dispose();
+    }
+
     private void Update()
     {
         if (LevelFlowController.IsGameplayPaused) return;
-
         runElapsedTime += Time.deltaTime;
+        if (IsRespawning)
+        {
+            UpdateDeathSequence();
+            return;
+        }
+
         if (alignFlashTimer > 0f) alignFlashTimer -= Time.unscaledDeltaTime;
 
         CheckGrounded();
         CheckShrunkHazardHitbox();
+        if (IsRespawning) return;
         UpdateJumpTutorialProgress();
 
         ReadPlayerInputs(
@@ -627,6 +662,8 @@ public class GravityPlayerController : MonoBehaviour
 
         HandleFocusAbilityAndCameraZoom(shiftHeld);
         UpdateVisualTumbleAndDynamicCollider();
+        Vector2 gravDir = GravityManager.Instance != null ? GravityManager.Instance.CurrentGravityDirection : Vector2.down;
+        surfaceFeedback?.Update(rb.linearVelocity, gravDir, isGrounded, maxFallSpeed, Time.deltaTime);
         UpdatePlayerTrailEffect();
         UpdateAfterimageTrail();
 
@@ -635,7 +672,6 @@ public class GravityPlayerController : MonoBehaviour
 
         smoothDisplayedFocusRatio = Mathf.Lerp(smoothDisplayedFocusRatio, CurrentFocusEnergyNormalized, Time.unscaledDeltaTime * 14f);
 
-        Vector2 gravDir = GravityManager.Instance != null ? GravityManager.Instance.CurrentGravityDirection : Vector2.down;
         float targetGravAngle = Mathf.Atan2(-gravDir.y, gravDir.x) * Mathf.Rad2Deg;
         smoothCompassAngle = Mathf.LerpAngle(smoothCompassAngle, targetGravAngle, Time.unscaledDeltaTime * 16f);
     }
@@ -770,7 +806,9 @@ public class GravityPlayerController : MonoBehaviour
 
     private void FixedUpdate()
     {
+        if (IsRespawning) return;
         ApplyMovementAndTerminalVelocity();
+        incomingSurfaceVelocity = rb.linearVelocity;
     }
 
     private void ReadPlayerInputs(
@@ -897,6 +935,7 @@ public class GravityPlayerController : MonoBehaviour
 
     private void OnCollisionEnter2D(Collision2D collision)
     {
+        if (IsRespawning) return;
         if (IsHazardObject(collision.gameObject))
         {
             if (IsColliderTouchingLethalCore(collision.collider))
@@ -907,7 +946,10 @@ public class GravityPlayerController : MonoBehaviour
             {
                 collision.collider.isTrigger = true;
             }
+            return;
         }
+
+        surfaceFeedback?.Impact(collision, incomingSurfaceVelocity);
     }
 
     private void OnTriggerEnter2D(Collider2D other)
@@ -1004,7 +1046,7 @@ public class GravityPlayerController : MonoBehaviour
 
     public bool TryActivateCheckpoint(int index, Vector3 spawnPosition)
     {
-        if (index <= currentCheckpointIndex || !isGrounded) return false;
+        if (index <= currentCheckpointIndex || !isGrounded || IsRespawning) return false;
         currentCheckpointIndex = index;
         checkpointSpawnPosition = spawnPosition;
         return true;
@@ -1012,27 +1054,80 @@ public class GravityPlayerController : MonoBehaviour
 
     public void DieAndRespawn()
     {
-        if (lastRespawnFrame == Time.frameCount) return;
-        lastRespawnFrame = Time.frameCount;
-        lastRespawnTime = LevelFlowController.GameplayUnscaledTime;
+        if (!isActiveAndEnabled || IsRespawning || LevelFlowController.IsGameplayPaused ||
+            lastRespawnFrame == Time.frameCount) return;
 
+        deathCount++;
         tutorialJumpInProgress = false;
         tutorialJumpLeftGround = false;
-        deathCount++;
-        
-        // Önce odak modunu sessizce kapat (SlowMoExit sesi ölüm sesini bastırmasın)
         isFocusActive = false;
-        Time.timeScale = 1f;
-        Time.fixedDeltaTime = defaultFixedDeltaTime;
-        
-        currentFocusEnergy = maxFocusEnergy;
         currentVignetteAlpha = 0f;
+        Time.fixedDeltaTime = defaultFixedDeltaTime;
 
-        // ÖLÜM SESİNİ TETİKLE
-        if (AudioManager.Instance != null)
+        surfaceFeedback?.Reset();
+        deathPosition = playerSpriteRenderer != null ? playerSpriteRenderer.bounds.center : transform.position;
+        deathSpriteWasEnabled = playerSpriteRenderer != null && playerSpriteRenderer.enabled;
+        deathBodyWasSimulated = rb.simulated;
+        rb.linearVelocity = Vector2.zero;
+        rb.angularVelocity = 0f;
+        rb.simulated = false;
+
+        deathPhase = DeathPhase.HitStop;
+        deathPhaseStartedAt = LevelFlowController.GameplayUnscaledTime;
+        Time.timeScale = 0f;
+        if (AudioManager.Instance != null) AudioManager.Instance.PlayDeath();
+    }
+
+    private void UpdateDeathSequence()
+    {
+        float elapsed = LevelFlowController.GameplayUnscaledTime - deathPhaseStartedAt;
+        if (deathPhase == DeathPhase.HitStop)
         {
-            AudioManager.Instance.PlayDeath();
+            if (elapsed < DeathHitStopDuration) return;
+
+            deathPhase = DeathPhase.Burst;
+            deathPhaseStartedAt = LevelFlowController.GameplayUnscaledTime;
+            LevelFlowController.ReleaseDeathHitStop();
+            if (playerSpriteRenderer != null) playerSpriteRenderer.enabled = false;
+            if (playerTrail != null)
+            {
+                playerTrail.emitting = false;
+                playerTrail.Clear();
+            }
+
+            deathBurst ??= new DeathPixelBurst(transform, playerSpriteRenderer);
+            deathBurst.Show(deathPosition);
+            if (mainCam == null) mainCam = Camera.main;
+            if (mainCam != null && mainCam.TryGetComponent(out CameraFollow2D follow))
+                follow.TriggerScreenShake(DeathBurstDuration, 0.16f);
+            return;
         }
+
+        if (elapsed >= DeathBurstDuration)
+            FinishRespawn();
+        else
+            deathBurst.Update(elapsed / DeathBurstDuration);
+    }
+
+    private void RestoreDeathVisuals()
+    {
+        if (deathPhase == DeathPhase.HitStop) LevelFlowController.ReleaseDeathHitStop();
+        deathPhase = DeathPhase.None;
+        deathBurst?.Hide();
+        if (playerSpriteRenderer != null) playerSpriteRenderer.enabled = deathSpriteWasEnabled;
+        if (playerTrail != null)
+        {
+            playerTrail.Clear();
+            playerTrail.emitting = enablePlayerTrail;
+        }
+        if (rb != null) rb.simulated = deathBodyWasSimulated;
+    }
+
+    private void FinishRespawn()
+    {
+        lastRespawnFrame = Time.frameCount;
+        lastRespawnTime = LevelFlowController.GameplayUnscaledTime;
+        currentFocusEnergy = maxFocusEnergy;
 
         if (mainCam != null && mainCam.orthographic && baseCameraOrthoSize > 0f)
         {
@@ -1048,12 +1143,6 @@ public class GravityPlayerController : MonoBehaviour
             }
         }
 
-        if (playerTrail != null)
-        {
-            playerTrail.emitting = false;
-            playerTrail.Clear();
-        }
-
         Vector3 spawnPos = CurrentRespawnPosition;
         rb.linearVelocity = Vector2.zero;
         rb.angularVelocity = 0f;
@@ -1064,12 +1153,6 @@ public class GravityPlayerController : MonoBehaviour
         lastGroundedTime = -10f;
         lastJumpTime = -10f;
         lastContactSurfaceNormal = Vector2.up;
-
-        if (playerTrail != null)
-        {
-            playerTrail.Clear();
-            playerTrail.emitting = enablePlayerTrail;
-        }
 
         isGrounded = false;
         wasGrounded = true; // Doğduğu ilk karede düşme sesi çalmaması için true başlattık
@@ -1082,6 +1165,8 @@ public class GravityPlayerController : MonoBehaviour
             GravityManager.Instance.SetGravityDirection(Vector2.down);
             isAligningToSurface = false;
         }
+
+        RestoreDeathVisuals();
 
         if (mainCam == null) mainCam = Camera.main;
         if (mainCam != null && mainCam.TryGetComponent<CameraFollow2D>(out CameraFollow2D camFollow))
@@ -1404,26 +1489,23 @@ public class GravityPlayerController : MonoBehaviour
 
     private void DrawFocusMeter(float screenWidth)
     {
-        float width = Mathf.Min(218f, screenWidth * 0.41f);
+        float width = Mathf.Min(196f, screenWidth * 0.38f);
         float x = showGravityCompassHUD && screenWidth >= 650f ? (screenWidth - width) * 0.5f : 18f;
-        float y = showGravityCompassHUD && screenWidth < 650f ? 80f : 18f;
-        Rect rect = new Rect(x, y, width, 36f);
-        ForestUi.DrawSheet(rect, 0.76f);
+        float y = showGravityCompassHUD && screenWidth < 650f ? 76f : 18f;
+        Color meter = isFocusActive ? ForestUi.Copper : ForestUi.Mist;
 
-        Color meter = isFocusActive ? ForestUi.Copper : ForestUi.Moss;
-        DrawHudText(new Rect(rect.x + 10f, rect.y + 4f, rect.width - 20f, 17f), "ODAK  [SHIFT]", 12, meter);
-        Rect track = new Rect(rect.x + 10f, rect.y + 24f, rect.width - 20f, 5f);
-        ForestUi.Fill(track, ForestUi.Fade(ForestUi.Rule, 0.42f));
-        ForestUi.Fill(new Rect(track.x, track.y, track.width * Mathf.Clamp01(smoothDisplayedFocusRatio), track.height), meter);
+        DrawHudText(new Rect(x, y, 56f, 20f), "ODAK", 14, ForestUi.Paper);
+        DrawHudText(new Rect(x, y, width - 1f, 20f), "SHIFT", 12, ForestUi.SoftPaper, TextAnchor.MiddleRight);
+        ForestUi.DrawFocusGauge(woodlandFocusGauge, new Rect(x, y + 22f, width, 17f),
+            smoothDisplayedFocusRatio, meter);
     }
 
     private void DrawGravityCompassAndSpeedHUD()
     {
-        Rect rect = new Rect(18f, 18f, 185f, 53f);
-        ForestUi.DrawSheet(rect, 0.76f);
+        Rect rect = new Rect(18f, 18f, 185f, 48f);
         if (compassRingTex == null || compassArrowTex == null) GenerateHUDTextures();
 
-        Rect compass = new Rect(rect.x + 8f, rect.y + 9f, 34f, 34f);
+        Rect compass = new Rect(rect.x, rect.y + 4f, 36f, 36f);
         GUI.DrawTexture(compass, compassRingTex);
         Matrix4x4 previousMatrix = GUI.matrix;
         Vector2 pivot = compass.center;
@@ -1434,44 +1516,37 @@ public class GravityPlayerController : MonoBehaviour
         GUI.matrix = previousMatrix;
 
         string state = alignFlashTimer > 0f ? "HİZALANDI" : isGrounded ? "ZEMİNDE" : "SERBEST DÜŞÜŞ";
-        Color label = alignFlashTimer > 0f ? ForestUi.Copper : ForestUi.Moss;
-        DrawHudText(new Rect(rect.x + 50f, rect.y + 5f, 125f, 19f), state, 11, label);
+        Color label = alignFlashTimer > 0f ? ForestUi.Copper : ForestUi.Mist;
+        DrawHudText(new Rect(rect.x + 46f, rect.y, 125f, 19f), state, 11, label);
         float speed = rb != null ? rb.linearVelocity.magnitude : 0f;
-        DrawHudText(new Rect(rect.x + 50f, rect.y + 27f, 125f, 19f), $"{speed:F1} m/s", 14, ForestUi.Paper);
+        DrawHudText(new Rect(rect.x + 46f, rect.y + 22f, 125f, 19f), $"{speed:F1} m/s", 14, ForestUi.Paper);
     }
 
     private void DrawSpeedrunStatsHUD(float screenWidth)
     {
-        Rect rect = new Rect(screenWidth - 160f, 18f, 142f, 48f);
-        ForestUi.DrawSheet(rect, 0.76f);
-
+        float right = screenWidth - 18f;
+        float width = Mathf.Min(142f, screenWidth * 0.40f);
         int minutes = Mathf.FloorToInt(runElapsedTime / 60f);
         float seconds = runElapsedTime % 60f;
         string time = minutes > 0 ? $"{minutes:00}:{seconds:00.0}" : $"{seconds:00.0} sn";
-        DrawHudText(new Rect(rect.x + 10f, rect.y + 5f, 122f, 18f), $"SÜRE  {time}", 13, ForestUi.Paper);
-        DrawHudText(new Rect(rect.x + 10f, rect.y + 25f, 122f, 17f), $"ÖLÜM  {deathCount}", 12, ForestUi.SoftPaper);
+        DrawHudText(new Rect(right - width, 18f, width, 19f), $"SÜRE  {time}", 14, ForestUi.Paper, TextAnchor.MiddleRight);
+        DrawHudText(new Rect(right - width, 41f, width, 17f), $"ÖLÜM  {deathCount}", 13, ForestUi.Copper, TextAnchor.MiddleRight);
     }
 
     private void DrawMiniControlHints(float screenHeight)
     {
         float y = screenHeight - 39f;
-        DrawControlHint(new Rect(18f, y, 119f, 22f), "[SOL TIK] Küre", ForestUi.SoftPaper);
-        DrawControlHint(new Rect(146f, y, 154f, 22f), "[R / SAĞ TIK] Hizala",
+        DrawHudText(new Rect(18f, y, 119f, 22f), "[SOL TIK] Küre", 11, ForestUi.SoftPaper);
+        DrawHudText(new Rect(140f, y, 154f, 22f), "[R / SAĞ TIK] Hizala", 11,
             alignFlashTimer > 0f ? ForestUi.Copper : ForestUi.SoftPaper);
     }
 
-    private void DrawControlHint(Rect rect, string label, Color color)
-    {
-        ForestUi.Fill(rect, ForestUi.Fade(ForestUi.Ink, 0.73f));
-        DrawHudText(new Rect(rect.x + 7f, rect.y, rect.width - 14f, rect.height), label, 11, color);
-    }
-
-    private void DrawHudText(Rect rect, string text, int size, Color color)
+    private void DrawHudText(Rect rect, string text, int size, Color color, TextAnchor alignment = TextAnchor.MiddleLeft)
     {
         var style = new GUIStyle(GUI.skin.label)
         {
             font = hudPixelFont != null ? hudPixelFont : GUI.skin.font,
-            alignment = TextAnchor.MiddleLeft,
+            alignment = alignment,
             fontSize = size,
             fontStyle = FontStyle.Bold,
             padding = new RectOffset(),
