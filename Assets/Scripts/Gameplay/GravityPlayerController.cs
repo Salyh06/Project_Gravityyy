@@ -225,6 +225,7 @@ public class GravityPlayerController : MonoBehaviour
     public int DeathCount => deathCount;
 
     private Rigidbody2D rb;
+    private LevelStartTutorial tutorial;
     private Collider2D playerCollider;
     private CircleCollider2D circleCollider;
     private SpriteRenderer playerSpriteRenderer;
@@ -298,6 +299,7 @@ public class GravityPlayerController : MonoBehaviour
     {
         jumpForce = FixedJumpForce;
         rb = GetComponent<Rigidbody2D>();
+        tutorial = GetComponent<LevelStartTutorial>();
         playerSpriteRenderer = GetComponent<SpriteRenderer>();
         if (playerSpriteRenderer != null)
         {
@@ -713,7 +715,7 @@ public class GravityPlayerController : MonoBehaviour
 
     private void HandleFocusAbilityAndCameraZoom(bool shiftHeld)
     {
-        bool wantsFocus = enableFocusAbility && shiftHeld;
+        bool wantsFocus = enableFocusAbility && shiftHeld && (tutorial == null || tutorial.CanUseFocus);
         if (wantsFocus)
         {
             currentFocusEnergy = Mathf.Max(0f, currentFocusEnergy - focusDrainRatePerSecond * Time.unscaledDeltaTime);
@@ -1177,6 +1179,7 @@ public class GravityPlayerController : MonoBehaviour
 
     private void AlignGravityToCurrentSurface()
     {
+        if (tutorial != null && !tutorial.CanAlign) return;
         if (GravityManager.Instance == null) return;
 
         Vector2 targetSurfaceNormal = Vector2.zero;
@@ -1211,6 +1214,7 @@ public class GravityPlayerController : MonoBehaviour
             currentAirThrowsUsed = 0;
             currentFocusEnergy = maxFocusEnergy;
             alignFlashTimer = 0.45f;
+            tutorial?.RecordSurfaceAlignment(newGravityDir);
 
             transform.rotation = targetRotation;
         }
@@ -1365,6 +1369,7 @@ public class GravityPlayerController : MonoBehaviour
 
     private void TryThrowProjectile(Vector2 mouseScreenPos)
     {
+        if (tutorial != null && !tutorial.CanThrow) return;
         if (projectilePrefab == null) return;
 
         if (!isGrounded && maxAirThrows > 0 && currentAirThrowsUsed >= maxAirThrows)
@@ -1477,7 +1482,7 @@ public class GravityPlayerController : MonoBehaviour
             float height = Screen.height / scale;
             GUI.matrix = previousMatrix * Matrix4x4.Scale(new Vector3(scale, scale, 1f));
 
-            if (enableFocusAbility) DrawFocusMeter(width);
+            if (enableFocusAbility && (tutorial == null || tutorial.ShowFocusLesson)) DrawFocusMeter(width);
             if (showGravityCompassHUD) DrawGravityCompassAndSpeedHUD();
             if (showSpeedrunStatsHUD) DrawSpeedrunStatsHUD(width);
             if (showControlHintsHUD) DrawMiniControlHints(height);

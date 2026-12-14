@@ -1,88 +1,136 @@
 using UnityEngine;
 
-/// <summary>Weathered inscriptions fixed in the starting area, dissolving like passing mist.</summary>
+/// <summary>Introduces one cave mechanic at a time and opens the matching practice gate.</summary>
 [DisallowMultipleComponent]
 public class LevelStartTutorial : MonoBehaviour
 {
     public GravityPlayerController player;
     public Font pixelFont;
-    [Min(1f)] public float visibleRadius = 28f;
-    [Min(1f)] public float fadeDistance = 12f;
+    [SerializeField] private GameObject gravityGate;
+    [SerializeField] private GameObject alignmentGate;
+    [SerializeField] private GameObject focusGate;
+    [SerializeField] private GameObject secondFocusGate;
 
-    private static readonly string[] Keys = { "W A S D", "SPACE", "SOL TIK", "R / SAĞ TIK", "SHIFT" };
-    private static readonly string[] Actions =
+    private static readonly Vector2[] Waypoints =
     {
-        "Yürü · Havada yön ver", "Yerçekiminin tersine zıpla", "Nişan al · Küre fırlat",
-        "Yerçekimini yüzeye hizala", "Basılı tut · Zamanı yavaşlat"
+        new Vector2(5f, 12.5f), new Vector2(32f, 9f), new Vector2(73f, 14f),
+        new Vector2(99f, 11f), new Vector2(112f, 12f),
+        new Vector2(130f, 14f), new Vector2(155f, 9f),
+        new Vector2(176f, 11f), new Vector2(198f, 8f)
     };
-    private static readonly Vector2[] Offsets =
+
+    private static readonly string[] Keys =
     {
-        new Vector2(-7f, 8f), new Vector2(18f, 17f), new Vector2(42f, 7f),
-        new Vector2(73f, 22f), new Vector2(106f, 36f)
+        "A / D  ·  SPACE", "SOL TIK", "SOL TIK", "R / SAĞ TIK",
+        "R / SAĞ TIK", "SPACE  ·  SHIFT + D", "SHIFT + D",
+        "SPACE  ·  SHIFT + A / D", "SHIFT + D"
     };
-    private static readonly float[] Angles = { -5f, 4f, -3f, 5f, -4f };
-    private readonly float[] opacity = new float[5];
-    private readonly float[] visibleSince = { -1f, -1f, -1f, -1f, -1f };
-    private Vector2 startPosition;
+
+    private static readonly string[] Prompts =
+    {
+        "Hareket et ve boşlukların üzerinden zıpla",
+        "Tavana nişan al ve küreyi fırlat",
+        "Sağda güvenli zemin görünce aşağı nişan al",
+        "Rampaya dokun ve yerçekimini ona hizala",
+        "Düzlüğe çıkınca yerçekimini yeniden hizala",
+        "Turuncu işaretten düz zıpla. Düşerken Shift + D ile ilerle",
+        "Geçidi açmak için çukuru havada Shift kullanarak geç",
+        "Zıpla, havada Shift ile yönünü sağdaki geniş platforma düzelt",
+        "Çukuru geçerken havada Shift ile sağa yön ver"
+    };
+
     private Camera view;
-    private Texture2D mist;
+    private Rigidbody2D body;
     private GUIStyle keyStyle;
-    private GUIStyle actionStyle;
-    private int lastDeathCount;
+    private GUIStyle promptStyle;
+    private bool reachedGravityLesson;
+    private bool reachedFocusLesson;
+    private bool flewUp;
+    private bool alignedOnRamp;
+    private float airborneFocus;
+
+    private float PlayerX => player.transform.position.x;
+    public bool CanThrow => (reachedGravityLesson || PlayerX >= 29f) && PlayerX < 94f;
+    public bool CanAlign => PlayerX >= 95f && PlayerX < 120f;
+    // Unlock the input by lesson progress. Ground contact only affects the practice goal.
+    public bool CanUseFocus => reachedFocusLesson || PlayerX >= 120f;
+    public bool ShowFocusLesson => reachedFocusLesson || PlayerX >= 118f;
 
     private void Awake()
     {
         if (player == null) player = GetComponent<GravityPlayerController>();
-        if (player == null) { enabled = false; return; }
-        startPosition = player.customSpawnPoint != null ? player.customSpawnPoint.position : player.transform.position;
+        body = player.GetComponent<Rigidbody2D>();
         if (pixelFont == null) pixelFont = player.hudPixelFont;
         view = Camera.main;
-        mist = new Texture2D(64, 32, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
-        for (int y = 0; y < mist.height; y++)
-        for (int x = 0; x < mist.width; x++)
-        {
-            float nx = (x - 31.5f) / 31.5f;
-            float ny = (y - 15.5f) / 15.5f;
-            float edge = Mathf.Clamp01(1f - nx * nx - ny * ny);
-            mist.SetPixel(x, y, new Color(1f, 1f, 1f, edge * edge * edge));
-        }
-        mist.Apply();
     }
 
     private void Update()
     {
-        if (player == null || LevelFlowController.IsGameplayPaused) return;
-        if (view == null) view = Camera.main;
-        if (lastDeathCount != player.DeathCount)
+        if (LevelFlowController.IsGameplayPaused) return;
+        reachedGravityLesson |= PlayerX >= 29f;
+        reachedFocusLesson |= PlayerX >= 120f;
+        if (player.IsRespawning)
         {
-            lastDeathCount = player.DeathCount;
-            for (int i = 0; i < visibleSince.Length; i++) visibleSince[i] = -1f;
+            airborneFocus = 0f;
+            return;
         }
-        for (int i = 0; i < opacity.Length; i++)
+
+        Vector2 down = GravityManager.Instance != null ? GravityManager.Instance.CurrentGravityDirection : Vector2.down;
+        if (gravityGate != null && gravityGate.activeSelf && CanThrow)
         {
-            Vector2 anchor = startPosition + Offsets[i];
-            float distance = Vector2.Distance(anchor, player.transform.position);
-            float nearby = 1f - Mathf.InverseLerp(visibleRadius, visibleRadius + fadeDistance, distance);
-            bool unlocked = IsHintUnlocked(i);
-            if (unlocked && nearby > 0.35f && visibleSince[i] < 0f)
-                visibleSince[i] = LevelFlowController.GameplayUnscaledTime;
-            // Ambient writing fades on its own; pointer position and held inputs never affect it.
-            float dissolve = visibleSince[i] < 0f ? 1f : 1f - Mathf.SmoothStep(0f, 1f,
-                Mathf.InverseLerp(12f, 16f, LevelFlowController.GameplayUnscaledTime - visibleSince[i]));
-            float target = unlocked ? nearby * dissolve : 0f;
-            opacity[i] = Mathf.MoveTowards(opacity[i], target, Time.unscaledDeltaTime * 1.4f);
+            flewUp |= down.y > 0.8f;
+            if (flewUp && PlayerX >= 82f && player.transform.position.y < 3f && player.IsGrounded && down.y < -0.9f)
+                gravityGate.SetActive(false);
+        }
+
+        if (focusGate != null && focusGate.activeSelf)
+            PracticeAirFocus(focusGate, 137f, 147f, 163f);
+        else if (secondFocusGate != null && secondFocusGate.activeSelf)
+            PracticeAirFocus(secondFocusGate, 181f, 192f, 204f);
+    }
+
+    private void PracticeAirFocus(GameObject gate, float gapStart, float landing, float gateX)
+    {
+        if (PlayerX < gapStart && player.IsGrounded) airborneFocus = 0f;
+        if (PlayerX >= gapStart && PlayerX < landing && !player.IsGrounded && player.IsFocusActive && body.linearVelocity.x > 2f)
+            airborneFocus += Time.unscaledDeltaTime;
+        if (PlayerX >= landing && PlayerX < gateX && player.IsGrounded && airborneFocus >= 0.18f)
+        {
+            gate.SetActive(false);
+            airborneFocus = 0f;
         }
     }
 
-    private bool IsHintUnlocked(int index)
+    public void RecordSurfaceAlignment(Vector2 direction)
     {
-        // Throwing and surface alignment are introduced after a successful first landing.
-        return (index != 2 && index != 3) || player.CompletedJumpCount > 0;
+        if (alignmentGate == null || !alignmentGate.activeSelf) return;
+        if (PlayerX >= 98f && PlayerX <= 110.3f && Mathf.Abs(direction.x) > 0.25f && direction.y < -0.65f)
+            alignedOnRamp = true;
+        if (alignedOnRamp && PlayerX > 110.3f && direction.y < -0.97f)
+            alignmentGate.SetActive(false);
+    }
+
+    private int CurrentHint()
+    {
+        float x = PlayerX;
+        if (x < 25f) return 0;
+        if (x < 61f) return 1;
+        if (x < 92f) return 2;
+        if (x < 118f && alignmentGate != null && alignmentGate.activeSelf)
+            return alignedOnRamp ? 4 : 3;
+        if (x < 118f) return -1;
+        if (x < 149f) return 5;
+        if (focusGate != null && focusGate.activeSelf) return 6;
+        if (x < 165f) return -1;
+        if (x < 191f) return 7;
+        return secondFocusGate != null && secondFocusGate.activeSelf ? 8 : -1;
     }
 
     private void OnGUI()
     {
-        if (Event.current.type != EventType.Repaint || player == null || view == null || !view.orthographic) return;
+        if (Event.current.type != EventType.Repaint || view == null || LevelFlowController.IsGameplayPaused) return;
+        int hint = CurrentHint();
+        if (hint < 0) return;
         if (keyStyle == null)
         {
             keyStyle = new GUIStyle(GUI.skin.label)
@@ -90,57 +138,32 @@ public class LevelStartTutorial : MonoBehaviour
                 font = pixelFont != null ? pixelFont : GUI.skin.font,
                 alignment = TextAnchor.MiddleCenter, padding = new RectOffset(), richText = false
             };
-            actionStyle = new GUIStyle(keyStyle);
+            promptStyle = new GUIStyle(keyStyle);
         }
-        Matrix4x4 oldMatrix = GUI.matrix;
-        Color oldColor = GUI.color;
-        int oldDepth = GUI.depth;
+
+        Vector3 position = view.WorldToScreenPoint(Waypoints[hint]);
+        if (position.z <= 0f) return;
+        float size = Mathf.Clamp(Screen.height / (view.orthographicSize * 2f) * 1.52f, 16f, 50f);
+        keyStyle.fontSize = Mathf.RoundToInt(size);
+        promptStyle.fontSize = Mathf.RoundToInt(size * 0.65f);
+        float width = Mathf.Min(Screen.width - 12f, size * 22f);
+        float x = Mathf.Clamp(position.x - width * 0.5f, 6f, Screen.width - width - 6f);
+        float y = Screen.height - position.y;
+        int depth = GUI.depth;
+        Color color = GUI.color;
         GUI.depth = 5;
-        float pixelsPerUnit = Screen.height / (view.orthographicSize * 2f);
-        for (int i = 0; i < opacity.Length; i++)
-        {
-            if (!IsHintUnlocked(i) || opacity[i] < 0.01f) continue;
-            Vector2 world = startPosition + Offsets[i];
-            Vector3 point = view.WorldToScreenPoint(new Vector3(world.x, world.y, 0f));
-            if (point.z <= 0f) continue;
-            Vector2 center = new Vector2(point.x, Screen.height - point.y);
-            float size = Mathf.Clamp(pixelsPerUnit * 2.6f, 16f, 72f);
-            Rect area = new Rect(center.x - size * 9f, center.y - size * 1.3f, size * 18f, size * 2.6f);
-            if (!area.Overlaps(new Rect(0f, 0f, Screen.width, Screen.height))) continue;
-            GUI.matrix = oldMatrix * Matrix4x4.TRS(new Vector3(center.x, center.y, 0f),
-                Quaternion.Euler(0f, 0f, Angles[i]), Vector3.one) * Matrix4x4.Translate(-center);
-            // Separate soft wisps drift behind the carved lettering without a panel or border.
-            for (int wisp = 0; wisp < 3; wisp++)
-            {
-                float drift = Mathf.Sin(LevelFlowController.GameplayUnscaledTime * 0.22f + i * 2f + wisp) * size * 0.75f;
-                GUI.color = new Color(0.55f, 0.64f, 0.61f, opacity[i] * 0.035f);
-                GUI.DrawTexture(new Rect(area.x + drift + wisp * size * 2f, area.y + wisp * size * 0.3f,
-                    area.width * 0.65f, area.height * 0.8f), mist);
-            }
-            float breath = 0.87f + 0.13f * Mathf.Sin(LevelFlowController.GameplayUnscaledTime * 0.7f + i * 1.8f);
-            float alpha = opacity[i] * breath;
-            keyStyle.fontSize = Mathf.RoundToInt(size);
-            actionStyle.fontSize = Mathf.RoundToInt(size * 0.62f);
-            DrawEtched(new Rect(area.x, center.y - size, area.width, size * 1.25f), Keys[i], keyStyle, alpha);
-            DrawEtched(new Rect(area.x, center.y + size * 0.35f, area.width, size), Actions[i], actionStyle, alpha * 0.85f);
-            GUI.matrix = oldMatrix;
-        }
-        GUI.depth = oldDepth;
-        GUI.color = oldColor;
-        GUI.matrix = oldMatrix;
-    }
-
-    private static void DrawEtched(Rect rect, string text, GUIStyle style, float alpha)
-    {
         GUI.color = Color.white;
-        style.normal.textColor = new Color(0.004f, 0.012f, 0.017f, alpha * 0.9f);
-        style.Draw(new Rect(rect.x + 1.5f, rect.y + 2f, rect.width, rect.height), text, false, false, false, false);
-        style.normal.textColor = new Color(0.58f, 0.6f, 0.49f, alpha);
-        style.Draw(rect, text, false, false, false, false);
+        DrawLabel(new Rect(x, y - size, width, size * 1.15f), Keys[hint], keyStyle, ForestUi.Copper);
+        DrawLabel(new Rect(x, y + size * 0.18f, width, size), Prompts[hint], promptStyle, ForestUi.Paper);
+        GUI.depth = depth;
+        GUI.color = color;
     }
 
-    private void OnDestroy()
+    private static void DrawLabel(Rect area, string text, GUIStyle style, Color color)
     {
-        if (mist != null) Destroy(mist);
+        style.normal.textColor = ForestUi.Shadow;
+        GUI.Label(new Rect(area.x + 1f, area.y + 2f, area.width, area.height), text, style);
+        style.normal.textColor = color;
+        GUI.Label(area, text, style);
     }
 }

@@ -66,14 +66,36 @@ internal static class ForestUi
             return;
         }
 
-        float height = face.height + 12f;
-        float cap = Mathf.Min(height * 0.75f, face.width * 0.38f);
+        const float crestStart = 23f;
+        const float crestEnd = 40f;
+        const float sourceWidth = 64f;
+        const float sourceHeight = 32f;
+        float pixel = Mathf.Min((face.height + 12f) / sourceHeight, face.width / sourceWidth);
+        float height = sourceHeight * pixel;
         Rect plate = new Rect(face.x, face.center.y - height * 0.66f, face.width, height);
         float row = pressed ? 0f : hover > 0.25f ? 32f : 64f;
         Color previous = GUI.color;
         Color rest = primary ? Color.white : new Color(0.90f, 0.90f, 0.94f);
         GUI.color = Fade(Color.Lerp(rest, Color.white, hover), alpha);
-        DrawHorizontalSlices(artwork, plate, new Rect(0f, row, 64f, 32f), 24f, cap);
+
+        // Draw both ends and the crown at the same scale as the atlas. Only the wood spans the gaps.
+        float leftEnd = plate.x + crestStart * pixel;
+        float rightStart = plate.xMax - (sourceWidth - crestEnd) * pixel;
+        float crestX = plate.center.x + (crestStart - sourceWidth * 0.5f) * pixel;
+        float crestWidth = (crestEnd - crestStart) * pixel;
+        float woodY = plate.y + 11f * pixel;
+        float woodHeight = 17f * pixel;
+        Rect wood = new Rect(43f, row + 4f, 1f, 17f);
+        if (crestX > leftEnd)
+            DrawRegion(artwork, new Rect(leftEnd, woodY, crestX - leftEnd, woodHeight), wood);
+        if (rightStart > crestX + crestWidth)
+            DrawRegion(artwork, new Rect(crestX + crestWidth, woodY, rightStart - crestX - crestWidth, woodHeight), wood);
+        DrawRegion(artwork, new Rect(plate.x, plate.y, leftEnd - plate.x, height),
+            new Rect(0f, row, crestStart, sourceHeight));
+        DrawRegion(artwork, new Rect(crestX, plate.y, crestWidth, height),
+            new Rect(crestStart, row, crestEnd - crestStart, sourceHeight));
+        DrawRegion(artwork, new Rect(rightStart, plate.y, plate.xMax - rightStart, height),
+            new Rect(crestEnd, row, sourceWidth - crestEnd, sourceHeight));
         GUI.color = previous;
     }
 

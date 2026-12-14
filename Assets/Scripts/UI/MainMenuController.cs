@@ -39,19 +39,28 @@ public class MainMenuController : MonoBehaviour
 
     private const float ReferenceWidth = 1280f;
     private const float ReferenceHeight = 720f;
+    private enum MenuPage { Home, Help, Levels }
+
     private static readonly string[] ButtonLabels =
-        { "OYUNA BAŞLA", "NASIL OYNANIR", "OYUNDAN ÇIK", "GERİ DÖN" };
+    {
+        "OYUNA BAŞLA", "BÖLÜMLER", "NASIL OYNANIR", "OYUNDAN ÇIK",
+        "GERİ DÖN", "01  KÖK MAĞARASI", "02  ORMAN GEÇİDİ", "GERİ DÖN"
+    };
 
     private readonly FloatingButtonLabel[] buttons =
     {
-        new FloatingButtonLabel(new Rect(92f, 330f, 322f, 50f)),
-        new FloatingButtonLabel(new Rect(92f, 392f, 322f, 50f)),
-        new FloatingButtonLabel(new Rect(92f, 454f, 322f, 50f)),
-        new FloatingButtonLabel(new Rect(112f, 567f, 260f, 44f))
+        new FloatingButtonLabel(new Rect(92f, 330f, 258f, 50f)),
+        new FloatingButtonLabel(new Rect(92f, 392f, 258f, 50f)),
+        new FloatingButtonLabel(new Rect(92f, 454f, 258f, 50f)),
+        new FloatingButtonLabel(new Rect(92f, 516f, 258f, 50f)),
+        new FloatingButtonLabel(new Rect(112f, 567f, 208f, 44f)),
+        new FloatingButtonLabel(new Rect(115f, 369f, 326f, 50f)),
+        new FloatingButtonLabel(new Rect(115f, 432f, 326f, 50f)),
+        new FloatingButtonLabel(new Rect(115f, 495f, 208f, 44f))
     };
     private Vector3 initialCamPos;
     private Camera mainCam;
-    private bool showHowToPlayModal;
+    private MenuPage page;
     private bool hasFocus = true;
     private int pressedButton = -1;
     private int capturedControl;
@@ -104,16 +113,16 @@ public class MainMenuController : MonoBehaviour
         for (int i = 0; i < buttons.Length; i++)
         {
             FloatingButtonLabel button = buttons[i];
-            bool visible = showHowToPlayModal ? i == 3 : i < 3;
+            bool visible = page == MenuPage.Home ? i < 4 : page == MenuPage.Help ? i == 4 : i >= 5;
             bool hovered = hasFocus && visible && button.Bounds.Contains(pointer);
             bool active = hovered || (hasFocus && visible && pressedButton == i && PointerHeld());
             button.Step(active, Time.unscaledDeltaTime, buttonHoverSmoothSpeed,
                 letterUpwardGravity, letterReturnSpring, letterReturnDamping);
         }
 
-        if (hasFocus && !showHowToPlayModal && pressedButton < 0 && WasQuickStartPressed())
+        if (hasFocus && page == MenuPage.Home && pressedButton < 0 && WasQuickStartPressed())
             StartGameButton();
-        if (hasFocus && showHowToPlayModal && WasBackPressed()) ToggleHowToPlayButton();
+        if (hasFocus && page != MenuPage.Home && WasBackPressed()) SetPage(MenuPage.Home);
     }
 
     private static Vector2 PointerPosition()
@@ -164,7 +173,18 @@ public class MainMenuController : MonoBehaviour
 
     public void ToggleHowToPlayButton()
     {
-        showHowToPlayModal = !showHowToPlayModal;
+        SetPage(page == MenuPage.Help ? MenuPage.Home : MenuPage.Help);
+    }
+
+    public void LoadSecondLevelButton()
+    {
+        Time.timeScale = 1f;
+        SceneManager.LoadScene("Level02");
+    }
+
+    private void SetPage(MenuPage destination)
+    {
+        page = destination;
         ReleaseCapture();
     }
 
@@ -213,12 +233,14 @@ public class MainMenuController : MonoBehaviour
             new Vector3(MenuScale, MenuScale, 1f));
 
         DrawHeader();
-        if (showHowToPlayModal) DrawHowToPlayWindow();
+        if (page == MenuPage.Help) DrawHowToPlayWindow();
+        else if (page == MenuPage.Levels) DrawLevelSelect();
         else
         {
             if (DrawForestButton(0, true)) StartGameButton();
-            if (DrawForestButton(1)) ToggleHowToPlayButton();
-            if (DrawForestButton(2)) QuitGameButton();
+            if (DrawForestButton(1)) SetPage(MenuPage.Levels);
+            if (DrawForestButton(2)) ToggleHowToPlayButton();
+            if (DrawForestButton(3)) QuitGameButton();
         }
 
         GUI.matrix = oldMatrix;
@@ -283,7 +305,16 @@ public class MainMenuController : MonoBehaviour
         DrawControl(436f, "SPACE", "Yerçekiminin tersine zıpla");
         DrawControl(477f, "R / SAĞ TIK", "Yerçekimini yüzeye hizala");
         DrawControl(518f, "SHIFT", "Odak barıyla zamanı yavaşlat");
-        if (DrawForestButton(3)) ToggleHowToPlayButton();
+        if (DrawForestButton(4)) ToggleHowToPlayButton();
+    }
+
+    private void DrawLevelSelect()
+    {
+        ForestUi.DrawSheet(woodlandFrame, new Rect(92f, 302f, 570f, 256f), 1f);
+        DrawText(new Rect(115f, 317f, 460f, 36f), "BÖLÜMLER", subtitleStyle);
+        if (DrawForestButton(5, true)) StartGameButton();
+        if (DrawForestButton(6)) LoadSecondLevelButton();
+        if (DrawForestButton(7)) SetPage(MenuPage.Home);
     }
 
     private void DrawControl(float y, string key, string action)

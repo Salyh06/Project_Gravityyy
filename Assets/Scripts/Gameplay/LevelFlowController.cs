@@ -15,6 +15,7 @@ public class LevelFlowController : MonoBehaviour
     [SerializeField] private Sprite forestMotif;
     [SerializeField] private Texture2D woodlandButtons;
     [SerializeField] private Texture2D woodlandFrame;
+    [SerializeField] private Texture2D woodlandPausePanel;
 
     [Tooltip("Bölüm bittiğinde ekranda yazacak ana tebrik başlığı.")]
     public string victoryTitle = "BÖLÜM TAMAMLANDI!";
@@ -68,10 +69,11 @@ public class LevelFlowController : MonoBehaviour
     private float finalCompletionTime = 0f;
     private int finalDeathCount = 0;
     private float stateTimer = 0f;
+    private bool sceneLoadRequested;
 
     private readonly float[] buttonHoverProgress = new float[2];
-    private readonly FloatingButtonLabel resumeLabel = new FloatingButtonLabel(new Rect(24f, 79f, 338f, 48f));
-    private readonly FloatingButtonLabel mainMenuLabel = new FloatingButtonLabel(new Rect(24f, 139f, 338f, 48f));
+    private readonly FloatingButtonLabel resumeLabel = new FloatingButtonLabel(new Rect(91f, 148f, 178f, 48f));
+    private readonly FloatingButtonLabel mainMenuLabel = new FloatingButtonLabel(new Rect(91f, 219f, 178f, 48f));
     private GUIStyle pauseLabelStyle;
     private int lastPauseLabelFrame = -1;
     private GravityPlayerController cachedPlayer;
@@ -114,10 +116,7 @@ public class LevelFlowController : MonoBehaviour
         }
     }
 
-    /// <summary>
-    /// Bitiş objesinde devasa CircleCollider2D hatası olmaması için otomatik olarak
-    /// görselin boyutuna tam oturan bir BoxCollider2D (IsTrigger = true) kurar.
-    /// </summary>
+    /// <summary>Uses an authored finish area or fits a trigger to the legacy finish sprite.</summary>
     private void SetupFinishTriggerCollider()
     {
         CircleCollider2D oldCircle = GetComponent<CircleCollider2D>();
@@ -126,18 +125,13 @@ public class LevelFlowController : MonoBehaviour
             Destroy(oldCircle);
         }
 
-        BoxCollider2D box = GetComponent<BoxCollider2D>();
-        if (box == null)
+        if (!TryGetComponent(out BoxCollider2D box))
         {
             box = gameObject.AddComponent<BoxCollider2D>();
+            if (TryGetComponent(out SpriteRenderer renderer) && renderer.sprite != null)
+                box.size = renderer.sprite.bounds.size * finishHitboxTightness;
         }
         box.isTrigger = true;
-
-        if (TryGetComponent<SpriteRenderer>(out SpriteRenderer sr) && sr.sprite != null)
-        {
-            box.size = sr.sprite.bounds.size * finishHitboxTightness;
-            box.offset = Vector2.zero;
-        }
     }
 
     private void EnterStartScreenState()
@@ -212,11 +206,8 @@ public class LevelFlowController : MonoBehaviour
         {
             outroFadeAlpha = Mathf.MoveTowards(outroFadeAlpha, 1f, dt * 3.2f);
 
-            // Klavyeden R veya Space basılırsa da hızlıca tekrar başlat
-            if (stateTimer > 0.4f && WasQuickRestartPressed())
-            {
+            if (string.IsNullOrEmpty(optionalNextLevelSceneName) && stateTimer > 0.4f && WasQuickRestartPressed())
                 RestartOrLoadNextLevel();
-            }
         }
     }
 
@@ -367,6 +358,9 @@ public class LevelFlowController : MonoBehaviour
 
     public void RestartOrLoadNextLevel()
     {
+        if (sceneLoadRequested) return;
+        sceneLoadRequested = true;
+
         RestoreGameplayAfterPause();
         Time.timeScale = 1f;
 
@@ -383,6 +377,9 @@ public class LevelFlowController : MonoBehaviour
 
     public void LoadMainMenu()
     {
+        if (sceneLoadRequested) return;
+        sceneLoadRequested = true;
+
         RestoreGameplayAfterPause();
         Time.timeScale = 1f;
         if (!string.IsNullOrEmpty(mainMenuSceneName))
@@ -422,9 +419,8 @@ public class LevelFlowController : MonoBehaviour
     private void DrawPauseMenu()
     {
         ForestUi.Fill(new Rect(0f, 0f, Screen.width, Screen.height), ForestUi.Fade(ForestUi.Shadow, 0.13f));
-        PlaceSheet(386f, 221f, 1f);
-        ForestUi.DrawSprite(forestMotif, new Rect(25f, 25f, 26f, 26f), 1f);
-        DrawText(new Rect(62f, 19f, 298f, 40f), "OYUN DURAKLATILDI", 24, ForestUi.Paper);
+        PlaceSheet(360f, 360f, 1f, isPauseMenu: true);
+        DrawText(new Rect(90f, 93f, 180f, 40f), "OYUN DURAKLATILDI", 17, ForestUi.Paper, TextAnchor.MiddleCenter);
 
         if (pauseLabelStyle == null || pauseLabelStyle.font != GUI.skin.font)
         {
@@ -480,12 +476,15 @@ public class LevelFlowController : MonoBehaviour
         if (Event.current.type != EventType.Repaint) return;
 
         int seconds = Mathf.Clamp(Mathf.CeilToInt(resumeAt - Time.unscaledTime), 1, (int)ResumeCountdownSeconds);
-        int numberSize = Mathf.Clamp(Mathf.RoundToInt(Screen.height * 0.052f), 24, 44);
-        int labelSize = Mathf.Clamp(Mathf.RoundToInt(numberSize * 0.42f), 12, 18);
-        float top = Mathf.Max(56f, Screen.height * 0.17f);
-        DrawText(new Rect(0f, top, Screen.width, numberSize + 6f), seconds.ToString(),
+        int numberSize = Mathf.Clamp(Mathf.RoundToInt(Screen.height * 0.067f), 32, 64);
+        int labelSize = Mathf.Clamp(Mathf.RoundToInt(numberSize * 0.40f), 13, 23);
+        float numberHeight = numberSize + 8f;
+        float labelHeight = labelSize + 8f;
+        const float gap = 4f;
+        float top = (Screen.height - numberHeight - labelHeight - gap) * 0.5f;
+        DrawText(new Rect(0f, top, Screen.width, numberHeight), seconds.ToString(),
             numberSize, ForestUi.Copper, TextAnchor.MiddleCenter);
-        DrawText(new Rect(0f, top + numberSize + 8f, Screen.width, labelSize + 8f),
+        DrawText(new Rect(0f, top + numberHeight + gap, Screen.width, labelHeight),
             "DEVAM EDİYOR", labelSize, ForestUi.Paper, TextAnchor.MiddleCenter);
     }
 
@@ -506,13 +505,15 @@ public class LevelFlowController : MonoBehaviour
         DrawText(new Rect(25f, 145f, 198f, 32f), elapsed, 25, ForestUi.Fade(ForestUi.Paper, alpha));
         DrawText(new Rect(242f, 145f, 195f, 32f), finalDeathCount.ToString(), 25, ForestUi.Fade(ForestUi.Paper, alpha));
 
-        string next = string.IsNullOrEmpty(optionalNextLevelSceneName) ? "TEKRAR OYNA [R]" : "SONRAKİ BÖLÜM";
-        if (DrawMenuButton(0, new Rect(22f, 202f, 418f, 41f), next, true, alpha))
+        string next = string.IsNullOrEmpty(optionalNextLevelSceneName)
+            ? "TEKRAR OYNA [R]"
+            : "SONRAKİ BÖLÜM";
+        if (DrawMenuButton(0, new Rect(71f, 202f, 320f, 41f), next, true, alpha))
         {
             RestartOrLoadNextLevel();
             return;
         }
-        if (DrawMenuButton(1, new Rect(22f, 253f, 418f, 41f), "ANA MENÜ", false, alpha))
+        if (DrawMenuButton(1, new Rect(71f, 253f, 320f, 41f), "ANA MENÜ", false, alpha))
             LoadMainMenu();
     }
 
@@ -525,12 +526,17 @@ public class LevelFlowController : MonoBehaviour
         DrawText(new Rect(24f, 129f, 388f, 27f), "SPACE / SOL TIK  ·  BAŞLA", 14, ForestUi.Fade(ForestUi.Mist, alpha));
     }
 
-    private void PlaceSheet(float width, float height, float alpha)
+    private void PlaceSheet(float width, float height, float alpha, bool isPauseMenu = false)
     {
         float scale = Mathf.Min(1f, Mathf.Min(Screen.width * 0.82f / width, Screen.height * 0.8f / height));
-        Vector3 offset = new Vector3(Screen.width * 0.075f, (Screen.height - height * scale) * 0.5f);
+        float left = isPauseMenu ? (Screen.width - width * scale) * 0.5f : Screen.width * 0.075f;
+        Vector3 offset = new Vector3(left, (Screen.height - height * scale) * 0.5f);
         GUI.matrix = GUI.matrix * Matrix4x4.TRS(offset, Quaternion.identity, new Vector3(scale, scale, 1f));
-        ForestUi.DrawSheet(woodlandFrame, new Rect(0f, 0f, width, height), alpha);
+        var sheet = new Rect(0f, 0f, width, height);
+        if (isPauseMenu && woodlandPausePanel != null)
+            GUI.DrawTexture(sheet, woodlandPausePanel, ScaleMode.ScaleToFit, true);
+        else
+            ForestUi.DrawSheet(isPauseMenu ? null : woodlandFrame, sheet, alpha);
     }
 
     private bool DrawMenuButton(int index, Rect rect, string label, bool primary, float alpha)
