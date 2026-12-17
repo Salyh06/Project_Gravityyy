@@ -216,6 +216,7 @@ public class GravityPlayerController : MonoBehaviour
     public bool showControlHintsHUD = true;
 
     public bool IsGrounded => isGrounded;
+    internal bool IsJumpInProgress => tutorialJumpInProgress;
     public int CompletedJumpCount => completedJumpCount;
     public int CurrentCheckpointIndex => currentCheckpointIndex;
     public Vector3 CurrentRespawnPosition => currentCheckpointIndex > 0 ? checkpointSpawnPosition :
@@ -1123,6 +1124,17 @@ public class GravityPlayerController : MonoBehaviour
             playerTrail.emitting = enablePlayerTrail;
         }
         if (rb != null) rb.simulated = deathBodyWasSimulated;
+    }
+
+    public void RetryTutorialSection()
+    {
+        if (tutorial == null || !enabled || IsRespawning || LevelFlowController.IsGameplayPaused) return;
+        SetFocusAbilityState(false);
+        tutorialJumpInProgress = tutorialJumpLeftGround = false;
+        surfaceFeedback?.Reset();
+        deathSpriteWasEnabled = playerSpriteRenderer != null && playerSpriteRenderer.enabled;
+        deathBodyWasSimulated = rb.simulated;
+        FinishRespawn();
     }
 
     private void FinishRespawn()

@@ -8,7 +8,7 @@ public class SparseCheckpoint : MonoBehaviour
     [Min(1)] public int checkpointIndex = 1;
     public Font pixelFont;
     public Vector3 respawnOffset = new Vector3(0f, 1.35f, 0f);
-    [Min(0.1f)] public float restDuration = 0.45f;
+    [Min(0f)] public float restDuration = 0.45f;
 
     private GravityPlayerController candidate;
     private Rigidbody2D candidateBody;
@@ -85,6 +85,8 @@ public class SparseCheckpoint : MonoBehaviour
             if (player != null) activated = true;
             return;
         }
+        if (restDuration <= 0f && player.TryGetComponent<LevelStartTutorial>(out var lesson) &&
+            !lesson.CanRemember(checkpointIndex)) return;
         if (candidate != player)
         {
             candidate = player;
@@ -92,7 +94,8 @@ public class SparseCheckpoint : MonoBehaviour
             restTime = 0f;
         }
         Vector2 gravity = GravityManager.Instance != null ? GravityManager.Instance.CurrentGravityDirection : Vector2.down;
-        bool resting = player.IsGrounded && candidateBody != null && candidateBody.linearVelocity.sqrMagnitude < 9f &&
+        bool resting = player.IsGrounded && candidateBody != null &&
+            (restDuration <= 0f || candidateBody.linearVelocity.sqrMagnitude < 9f) &&
             Vector2.Dot(gravity, Vector2.down) > 0.95f;
         if (!resting) { restTime = 0f; return; }
         restTime += Time.fixedDeltaTime;
@@ -120,7 +123,7 @@ public class SparseCheckpoint : MonoBehaviour
         Color oldColor = GUI.color;
         float unit = Screen.height / (view.orthographicSize * 2f);
         Vector2 foot = new Vector2(point.x, Screen.height - point.y);
-        if (candidate != null || (activated && LevelFlowController.GameplayUnscaledTime - activatedAt < 3.5f))
+        if (restDuration > 0f && (candidate != null || (activated && LevelFlowController.GameplayUnscaledTime - activatedAt < 3.5f)))
         {
             if (labelStyle == null) labelStyle = new GUIStyle(GUI.skin.label)
             {
